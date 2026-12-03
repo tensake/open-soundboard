@@ -1,5 +1,4 @@
-import { createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createSignal, createStore } from "solid-js";
 import { ForwardedApp } from "./types";
 import { commands, AudioApp } from "../bindings";
 import { unwrap, unwrapOrThrow } from "./utils";
@@ -15,17 +14,22 @@ export async function refreshAudioApps(): Promise<AudioApp[]> {
 
 export async function forwardApp(pid: number): Promise<number> {
   const id = unwrapOrThrow(await commands.forwardApp(pid));
-  setForwardedApps(forwardedApps.length, { id, pid, volume: 1, paused: false });
+  setForwardedApps((apps) => { apps.push({ id, pid, volume: 1, paused: false }); });
   return id;
 }
 
 export async function stopForward(id: number): Promise<void> {
   unwrapOrThrow(await commands.stopForward(id));
-  setForwardedApps(apps => apps.filter(a => a.id !== id));
+  setForwardedApps((apps) => {
+    const i = apps.findIndex((app) => app.id === id);
+    if (i !== -1) apps.splice(i, 1);
+  });
 }
 
 export async function setForwardVolume(id: number, volume: number): Promise<void> {
   unwrapOrThrow(await commands.setForwardVolume(id, volume));
-  const i = forwardedApps.findIndex(a => a.id === id);
-  if (i !== -1) setForwardedApps(i, "volume", volume);
+  setForwardedApps((apps) => {
+    const app = apps.find((entry) => entry.id === id);
+    if (app) app.volume = volume;
+  });
 }

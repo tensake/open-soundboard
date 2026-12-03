@@ -1,12 +1,13 @@
-import { JSX, splitProps } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { omit } from "solid-js";
 
 export function Checkbox(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
-  const [local, rest] = splitProps(props, ["class"]);
+  const rest = omit(props, "class");
 
   return (
     <input
       type="checkbox"
-      class={`checkbox${local.class ? ` ${local.class}` : ""}`}
+      class={`checkbox${props.class ? ` ${props.class}` : ""}`}
       {...rest}
     />
   );

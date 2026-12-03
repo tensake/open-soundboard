@@ -1,4 +1,5 @@
-import { JSX, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSignal } from "solid-js";
 import { Slider } from "./slider";
 
 interface ProgressSliderProps {

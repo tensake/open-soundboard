@@ -1,6 +1,6 @@
-import { For, Show, createSignal } from "solid-js";
-import { Pause, Play, Square, Repeat, Shuffle } from "lucide-solid";
-import { TransitionGroup } from "solid-transition-group";
+import { For, Show, createMemo, createSignal } from "solid-js";
+import { Pause, Play, Square, Repeat, Shuffle } from "@lucide/solid";
+import { TransitionGroup } from "../transition";
 import {
   sounds,
   handlePauseResume,
@@ -8,11 +8,12 @@ import {
   handleSeekCommit,
   nextSoundPlaylistMode,
   formatTime,
+  type SoundEntry,
 } from "../../../lib";
 import ProgressSlider from "../progressSlider";
 
 function SoundRow(props: { path: string }) {
-  const entry = () => sounds.find((s) => s.path === props.path)!;
+  const entry = createMemo<SoundEntry>((previous) => sounds.find((sound) => sound.path === props.path) ?? previous!);
 
   const [seeking, setSeeking] = createSignal(false);
   const [localCurrent, setLocalCurrent] = createSignal(0);
@@ -103,15 +104,7 @@ export default function SoundsList() {
 
   return (
     <div class="max-h-[40vh] overflow-y-auto border-t border-surface-0 bg-mantle">
-      <TransitionGroup
-        enterActiveClass="slide-down-enter-active"
-        enterClass="slide-down-enter"
-        enterToClass="slide-down-enter-to"
-        exitActiveClass="slide-up-exit-active"
-        exitClass="slide-up-exit"
-        exitToClass="slide-up-exit-to"
-        appear
-      >
+      <TransitionGroup name="slide-down" exit="slide-up" appear>
         <For each={reversedPaths()} fallback={null}>
           {(path) => <SoundRow path={path} />}
         </For>

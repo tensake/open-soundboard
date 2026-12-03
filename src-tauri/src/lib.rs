@@ -10,7 +10,7 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
 };
-use tauri_specta::{Builder, collect_commands};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 mod audio;
 mod cache;
@@ -119,6 +119,7 @@ fn config_watcher(app_handle: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let specta_builder = Builder::<tauri::Wry>::new()
+        .error_handling(ErrorHandlingMode::Result)
         .commands(collect_commands![
             // Sound
             cmd::play_sound,

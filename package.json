@@ -19,10 +19,13 @@
   "license": "GPL-3.0",
   "dependencies": {
     "@lucide/lab": "^0.22.0",
-    "@tauri-apps/api": "^2.12.2",
+    "@lucide/solid": "^1.87.0",
+    "@solid-primitives/transition-group": "^2.0.0",
+    "@solidjs/web": "^2.0.4",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-autostart": "~2.7.0",
     "@tauri-apps/plugin-cli": "~2.5.0",
-    "@tauri-apps/plugin-dialog": "^2.8.1",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-global-shortcut": "~2.4.0",
     "@tauri-apps/plugin-log": "~2.10.0",
     "@tauri-apps/plugin-notification": "~2.8.0",
@@ -30,17 +33,15 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "~2.14.0",
     "ldrs": "^1.1.9",
-    "lucide-solid": "^1.54.0",
-    "solid-icons": "^1.2.0",
-    "solid-js": "^1.9.17",
-    "solid-transition-group": "^0.3.0"
+    "solid-icons": "^2.0.0",
+    "solid-js": "^2.0.0"
   },
   "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/cli": "^2.12.1",
     "tailwindcss": "^4.3.3",
     "typescript": "~7.0.2",
-    "vite": "^8.3.4",
-    "vite-plugin-solid": "^2.11.14"
+    "vite": "^8.3.4"
   }
 }

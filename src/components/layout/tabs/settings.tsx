@@ -24,7 +24,7 @@ import HotKeyItem from "../../ui/hotkeys/hotkeyItem";
 import SettingSlider from "../../ui/settings/settingSlider";
 import SettingToggle from "../../ui/settings/settingToggle";
 import SidebarTab from "../../ui/settings/sidebarTab";
-import { Transition } from "solid-transition-group";
+import { Transition } from "../../ui/transition";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 import NoctaliaHelp from "../../ui/settings/noctaliaHelp";
@@ -82,7 +82,7 @@ export default function Settings() {
 
       {/* Content */}
       <div class="flex-1 overflow-y-auto p-6">
-        <Transition name="fade" mode="outin">
+        <Transition name="fade" mode="out-in">
           <Switch>
             {/* Audio tab */}
             <Match when={activeTab() === "general"}>
@@ -110,7 +110,7 @@ export default function Settings() {
                     value={micState.pitch}
                     onInput={(e) => {
                       const v = Number(e.currentTarget.value);
-                      setMicState({ pitch: v });
+                      setMicState((state) => { state.pitch = v; });
                       commands.setMicPitch(v);
                     }}
                     valueLabel={`${micState.pitch} st`}
@@ -230,7 +230,7 @@ export default function Settings() {
                   onInput={(e) => setAutoStart(e.currentTarget.checked)}
                 />
 
-                <Button class="self-start" onClick={commands.clearAllCache}>
+                <Button class="self-start" onClick={() => commands.clearAllCache()}>
                   Clear Cache
                 </Button>
               </div>

@@ -8,7 +8,7 @@ export default function SidebarTab(props: SidebarTabProps) {
   return (
     <div
       role="button"
-      tabIndex={0}
+      tabindex={0}
       onClick={props.onClick}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {

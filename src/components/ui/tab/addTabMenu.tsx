@@ -1,5 +1,5 @@
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
-import { FolderOpen, ListMusic, Plus } from "lucide-solid";
+import { createSignal, onCleanup, onSettled, Show } from "solid-js";
+import { FolderOpen, ListMusic, Plus } from "@lucide/solid";
 
 export default function AddTabMenu(props: {
   onAddDirectory: () => void;
@@ -14,7 +14,7 @@ export default function AddTabMenu(props: {
     if (!ref.contains(e.target as Node)) setOpen(false);
   };
 
-  onMount(() => document.addEventListener("click", handleOutsideClick, true));
+  onSettled(() => document.addEventListener("click", handleOutsideClick, true));
   onCleanup(() => document.removeEventListener("click", handleOutsideClick, true));
 
   const handleOpen = () => {

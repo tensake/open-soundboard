@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { Repeat, Shuffle, Funnel, Plus, Square, Pause, Mic, MicOff, Play } from "lucide-solid";
+import { Repeat, Shuffle, Funnel, Plus, Square, Pause, Mic, MicOff, Play } from "@lucide/solid";
 import {
   tabs,
   playlistMode,

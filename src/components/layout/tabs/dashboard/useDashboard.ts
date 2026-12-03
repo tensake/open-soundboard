@@ -1,4 +1,5 @@
-import { createEffect, createSignal, createResource, onCleanup } from "solid-js";
+import { createEffect, createSignal, onSettled } from "solid-js";
+import { createRequest } from "../../../../lib/request";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   tabs,
@@ -24,17 +25,10 @@ export function useDashboard() {
   const [searchQuery, setSearchQuery] = createSignal<string | null>(null);
   const [sortOrder, setSortOrder] = createSignal<SortOrder>("Default");
   const [capturingFor, setCapturingFor] = createSignal<string | null>(null);
-  const [soundsHistory, { refetch: refetchSoundsHistory }] = createResource(commands.getSoundsHistory);
-
-  createEffect(async () => {
-    const loadedTabs = tabs();
-    if (!currentTab() && loadedTabs?.length) {
-      setCurrentTab(loadedTabs[0]);
-    }
-  });
+  const [soundsHistory, { refetch: refetchSoundsHistory }] = createRequest(commands.getSoundsHistory);
 
   // Refresh current tab every 2 seconds
-  createEffect(() => {
+  onSettled(() => {
     const interval = setInterval(async () => {
       const active = currentTab();
       if (active) {
@@ -46,7 +40,7 @@ export function useDashboard() {
         }
       }
     }, 2000);
-    onCleanup(() => clearInterval(interval));
+    return () => clearInterval(interval);
   });
 
   const getSoundCfg = (path: string): SoundConfig | null =>
@@ -60,21 +54,25 @@ export function useDashboard() {
       : all;
   };
 
-  createEffect(async () => {
-    const favSounds = favouriteSounds();
-    const allTabs = tabs();
-    if (allTabs === undefined || soundsConfig() === undefined) return;
+  async function syncFavouriteTab(allTabs: NonNullable<ReturnType<typeof tabs>>, hasFavourites: boolean) {
     const favTab = allTabs.find(([t]) => t.kind === "favourite");
 
-    if (favSounds.length > 0 && !favTab) {
+    if (hasFavourites && !favTab) {
       await addTab("Favourites", "favourite", null);
-    } else if (favSounds.length === 0 && favTab) {
+    } else if (!hasFavourites && favTab) {
       await removeTab(favTab[0].id);
       if (currentTab()?.[0].kind === "favourite") {
         setCurrentTab(allTabs.find(([t]) => t.kind !== "favourite") ?? null);
       }
     }
-  });
+  }
+
+  createEffect(
+    () => [tabs(), soundsConfig(), favouriteSounds().length > 0] as const,
+    ([allTabs, config, hasFavourites]) => {
+      if (allTabs && config) void syncFavouriteTab(allTabs, hasFavourites);
+    },
+  );
 
   const sortedSounds = () => {
     const tabId = currentTab()?.[0].id;

@@ -1,24 +1,27 @@
-import { createResource, createSignal, createMemo } from "solid-js";
+import { createSignal, createMemo } from "solid-js";
+import { createRequest } from "./request";
 import { SoundFile, TabKind, Tab } from "../bindings";
 import { commands } from "../bindings";
 
 // Flags
-export const [noctaliaInstalled] = createResource(() => commands.isNoctaliaInstalled());
+export const [noctaliaInstalled] = createRequest(() => commands.isNoctaliaInstalled());
 export const [autoStart, { mutate: mutateAutoStart, refetch: refetchAutoStart }] =
-  createResource(() => commands.getAutostart());
+  createRequest(() => commands.getAutostart());
 export const [onboarded, { mutate: mutateOnboarded, refetch: refetchOnboarded }] =
-  createResource(() => commands.isOnboarded());
+  createRequest(() => commands.isOnboarded());
 export const [normalization, { mutate: mutateNormalization, refetch: refetchNormalization }] =
-  createResource(() => commands.getNormalize());
-export const [tabs, { refetch: refetchTabs }] = createResource(commands.getTabs);
-export const [currentTab, setCurrentTab] = createSignal<[Tab, SoundFile[]] | null>(null);
+  createRequest(() => commands.getNormalize());
+export const [tabs, { refetch: refetchTabs }] = createRequest(commands.getTabs);
+const [selectedTab, setCurrentTab] = createSignal<[Tab, SoundFile[]] | null>(null);
+export { setCurrentTab };
+export const currentTab = createMemo(() => selectedTab() ?? tabs()?.[0] ?? null);
 export const currentTabPaths = createMemo(() =>
   currentTab()?.[1].map(f => f.path) ?? []
 );
-export const [customCss, { refetch: refetchCustomCss }] = createResource(() =>
+export const [customCss, { refetch: refetchCustomCss }] = createRequest(() =>
   commands.getCustomCss(),
 );
-export const [soundsConfig, { refetch: refetchSoundsConfig }] = createResource(commands.getSoundsConfig);
+export const [soundsConfig, { refetch: refetchSoundsConfig }] = createRequest(commands.getSoundsConfig);
 export const favouriteSounds = createMemo(() => {
   const config = soundsConfig();
   if (!config) return [];
