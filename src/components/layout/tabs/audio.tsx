@@ -1,4 +1,5 @@
-import { createResource, For, Show, onMount, onCleanup } from "solid-js";
+import { For, Show, onSettled } from "solid-js";
+import { createRequest } from "../../../lib/request";
 import {
   refreshAudioApps,
   forwardedApps,
@@ -11,8 +12,8 @@ import {
   micState,
 } from "../../../lib";
 import { AudioApp } from "../../../bindings";
-import { Square, SquareChevronRight, Volume2, Mic } from "lucide-solid";
-import { TransitionGroup } from "solid-transition-group";
+import { Square, SquareChevronRight, Volume2, Mic } from "@lucide/solid";
+import { TransitionGroup } from "../../ui/transition";
 import SettingSlider from "../../ui/settings/settingSlider";
 import { Button } from "../../ui/button";
 import { Slider } from "../../ui/slider";
@@ -82,16 +83,16 @@ function ForwardItem({ app }: { app: AudioApp }) {
 }
 
 export default function Audio() {
-  const [apps, { refetch }] = createResource(refreshAudioApps);
+  const [apps, { refetch, loading, error }] = createRequest(refreshAudioApps);
 
-  onMount(() => {
+  onSettled(() => {
     const interval = setInterval(() => {
-      if (!apps.loading && !apps.error) {
+      if (!loading() && !error()) {
         refetch();
       }
     }, 5000);
 
-    onCleanup(() => clearInterval(interval));
+    return () => clearInterval(interval);
   });
 
   return (
@@ -133,12 +134,12 @@ export default function Audio() {
           <span class="text-md font-medium text-subtext-1">Application sound forwarding</span>
         </div>
 
-        <Show when={apps.error}>
-          <span class="text-sm text-warn">{String(apps.error)}</span>
+        <Show when={error()}>
+          <span class="text-sm text-warn">{String(error())}</span>
         </Show>
 
-        <Show when={!apps.error}>
-          <Show when={!apps.loading && apps()?.length === 0}>
+        <Show when={!error()}>
+          <Show when={!loading() && apps()?.length === 0}>
             <div class="text-sm text-subtext-1">
               Could not find any apps that are currently playing any audio.
             </div>

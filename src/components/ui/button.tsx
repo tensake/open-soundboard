@@ -1,14 +1,15 @@
-import { JSX, splitProps } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { omit } from "solid-js";
 
 export function Button(props: JSX.ButtonHTMLAttributes<HTMLButtonElement>) {
-  const [local, rest] = splitProps(props, ["class", "children"]);
+  const rest = omit(props, "class", "children");
 
   return (
     <button
-      class={`btn${local.class ? ` ${local.class}` : ""}`}
+      class={`btn${props.class ? ` ${props.class}` : ""}`}
       {...rest}
     >
-      {local.children}
+      {props.children}
     </button>
   );
 }

@@ -1,14 +1,15 @@
-import { JSX, splitProps } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { omit } from "solid-js";
 
 export function Select(props: JSX.SelectHTMLAttributes<HTMLSelectElement>) {
-  const [local, rest] = splitProps(props, ["class", "children"]);
+  const rest = omit(props, "class", "children");
 
   return (
     <select
-      class={`select${local.class ? ` ${local.class}` : ""}`}
+      class={`select${props.class ? ` ${props.class}` : ""}`}
       {...rest}
     >
-      {local.children}
+      {props.children}
     </select>
   );
 }

@@ -1,4 +1,3 @@
-import { produce } from "solid-js/store";
 import { SoundEntry, PlaylistMode } from "../types";
 import { showNotification } from "../notifications";
 import { commands } from "../../bindings";
@@ -21,44 +20,28 @@ export function registerSound(
   mode: PlaylistMode = "disabled",
   speed: number = 1.0,
 ) {
-  const existing = sounds.findIndex((s) => s.path === path);
+  setSounds((entries) => {
+    const existing = entries.findIndex((entry) => entry.path === path);
+    if (existing === -1) {
+      entries.push({ ids: [id], path, current: 0, total: 0, paused: false, playlistMode: mode, speed });
+      return;
+    }
 
-  if (existing !== -1) {
-    setSounds(
-      produce((s) => {
-        const entry = s.splice(existing, 1)[0];
-        entry.ids.push(id);
-        entry.current = 0;
-        entry.paused = false;
-        entry.playlistMode = mode;
-        entry.speed = speed;
-        s.push(entry);
-      }),
-    );
-  } else {
-    setSounds(
-      produce((s) => {
-        s.push({
-          ids: [id],
-          path,
-          current: 0,
-          total: 0,
-          paused: false,
-          playlistMode: mode,
-          speed: speed,
-        });
-      }),
-    );
-  }
+    const [entry] = entries.splice(existing, 1);
+    entry.ids.push(id);
+    entry.current = 0;
+    entry.paused = false;
+    entry.playlistMode = mode;
+    entry.speed = speed;
+    entries.push(entry);
+  });
 }
 
 export function removeSound(path: string) {
-  setSounds(
-    produce((s) => {
-      const i = s.findIndex((e) => e.path === path);
-      if (i !== -1) s.splice(i, 1);
-    }),
-  );
+  setSounds((entries) => {
+    const i = entries.findIndex((entry) => entry.path === path);
+    if (i !== -1) entries.splice(i, 1);
+  });
 }
 
 export function handlePauseResume(entry: SoundEntry) {
@@ -66,7 +49,7 @@ export function handlePauseResume(entry: SoundEntry) {
   if (i === -1) return;
 
   entry.ids.forEach((id) => (entry.paused ? commands.resumeSound(id) : commands.pauseSound(id)));
-  setSounds(i, "paused", !entry.paused);
+  setSounds((entries) => { entries[i].paused = !entry.paused; });
 }
 
 export function handleStop(entry: SoundEntry) {
@@ -79,7 +62,7 @@ export function handleSeekCommit(entry: SoundEntry, value: number) {
   const latestId = entry.ids[entry.ids.length - 1];
   commands.seekSound(latestId, value);
   const i = sounds.findIndex((s) => s.path === entry.path);
-  if (i !== -1) setSounds(i, "current", value);
+  if (i !== -1) setSounds((entries) => { entries[i].current = value; });
 }
 
 export function startProgressPolling() {
@@ -111,9 +94,13 @@ export function startProgressPolling() {
         } else {
           // Update progress for active ids
           const latestProgress = progresses[ids.indexOf(activeIds[activeIds.length - 1])];
-          setSounds(i, "ids", activeIds);
-          setSounds(i, "current", latestProgress!.current);
-          setSounds(i, "total", latestProgress!.total);
+          setSounds((entries) => {
+            const entry = entries.find((entry) => entry.path === path);
+            if (!entry) return;
+            entry.ids = activeIds;
+            entry.current = latestProgress!.current;
+            entry.total = latestProgress!.total;
+          });
         }
       }
     } finally {
@@ -147,28 +134,30 @@ export async function playSound(path: string) {
 }
 
 export const setAllSoundPlaybackSpeed = async (speed: number) => {
-  setSoundState({ speed });
+  setSoundState((state) => { state.speed = speed; });
   await Promise.all(
     sounds.flatMap((sound) =>
       sound.ids.map((id) => commands.setPlaybackSpeed(id, speed)))
   );
-  setSounds(produce((s) => s.forEach((entry) => { entry.speed = speed; })));
+  setSounds((entries) => { entries.forEach((entry) => { entry.speed = speed; }); });
 };
 
 export function handleVolumeSlider(e: Event) {
   const value = parseFloat((e.currentTarget as HTMLInputElement).value);
-  setSoundState({ volume: value });
+  setSoundState((state) => { state.volume = value; });
   commands.setGeneralVolume(value / 100);
 }
 
 export function handleSpeedSlider(e: Event) {
   const value = parseFloat((e.currentTarget as HTMLInputElement).value);
-  setSoundState({ speed: value });
   setAllSoundPlaybackSpeed(value);
 }
 
 export function handleMicVolumeSlider(e: Event) {
   const value = parseFloat((e.currentTarget as HTMLInputElement).value);
-  setMicState({ volume: value, muted: false });
+  setMicState((state) => {
+    state.volume = value;
+    state.muted = false;
+  });
   commands.setMicVolume(value / 100);
 }

@@ -1,9 +1,17 @@
 import { Show, createSignal } from "solid-js";
-import { Play, Clock } from "lucide-solid";
+import { Play, Clock } from "@lucide/solid";
 import { readableBytes, readableDate, readableMilisecs } from "../../../lib";
 import type { HotKeyEntry, SoundConfig, Tab, SoundFile } from "../../../bindings";
 import HoverMenu from "./hoverMenu";
 import { waveform } from 'ldrs';
+declare module "@solidjs/web" {
+  namespace JSX {
+    interface IntrinsicElements {
+      "l-waveform": { size: string; color: string; stroke: number };
+    }
+  }
+}
+
 waveform.register();
 
 interface SoundItemProps {

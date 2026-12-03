@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { Heart, Pin, Keyboard, KeyboardOff, Trash } from "lucide-solid";
+import { Heart, Pin, Keyboard, KeyboardOff, Trash } from "@lucide/solid";
 import type { HotKeyEntry, SoundConfig, Tab } from "../../../bindings";
 
 export default function HoverMenu(props: {

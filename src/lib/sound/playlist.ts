@@ -35,9 +35,7 @@ export function nextSoundPlaylistMode(path: string) {
   const i = sounds.findIndex((s) => s.path === path);
   if (i === -1) return;
   const idx = PLAYLIST_ORDER.indexOf(sounds[i].playlistMode);
-  setSounds(
-    i,
-    "playlistMode",
-    PLAYLIST_ORDER[(idx + 1) % PLAYLIST_ORDER.length],
-  );
+  setSounds((entries) => {
+    entries[i].playlistMode = PLAYLIST_ORDER[(idx + 1) % PLAYLIST_ORDER.length];
+  });
 }

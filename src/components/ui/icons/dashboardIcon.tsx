@@ -1,6 +1,6 @@
 import { pumpkin } from "@lucide/lab";
-import { Cherry, Snowflake } from "lucide-solid";
-import { Icon } from "lucide-solid";
+import { Cherry, Snowflake } from "@lucide/solid";
+import { Icon } from "@lucide/solid";
 
 export default function DashboardIcon(props: { class: string }) {
   const now = new Date();

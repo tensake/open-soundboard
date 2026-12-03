@@ -1,4 +1,4 @@
-import { createResource } from "solid-js";
+import { createRequest } from "./request";
 import {
   setSounds,
   paused,
@@ -9,23 +9,22 @@ import {
 } from "./sound";
 import { commands, HotKeyEntry } from "../bindings";
 import { ControlAction } from "./types";
-import { produce } from "solid-js/store";
 
 export const controlActions: Record<ControlAction, () => void | Promise<void>> =
   {
     Mute: () => {
       const nowMuted = !soundState.muted;
-      setSoundState("muted", nowMuted);
+      setSoundState((state) => { state.muted = nowMuted; });
       commands.setGeneralVolume(nowMuted ? 0 : soundState.volume / 100);
     },
     MicMute: () => {
       const nowMuted = !micState.muted;
-      setMicState("muted", nowMuted);
+      setMicState((state) => { state.muted = nowMuted; });
       commands.setMicVolume(nowMuted ? 0 : micState.volume / 100);
     },
     StopAll: () => {
       commands.stopAllSounds();
-      setSounds([]);
+      setSounds((entries) => { entries.length = 0; });
     },
     PauseResumeAll: async () => {
       const ids = await commands.getActiveSounds();
@@ -37,18 +36,14 @@ export const controlActions: Record<ControlAction, () => void | Promise<void>> =
         ids.forEach((id) => commands.resumeSound(id));
       }
 
-      setSounds(
-        produce((s) => {
-          s.forEach((entry) => {
-            entry.paused = newPaused;
-          });
-        }),
-      );
+      setSounds((entries) => {
+        entries.forEach((entry) => { entry.paused = newPaused; });
+      });
     },
   };
 
-export const [hotkeys, { refetch: refetchHotkeys }] =
-  createResource(commands.getHotkeys);
+export const [hotkeys, { initial: initialHotkeys, refetch: refetchHotkeys }] =
+  createRequest(commands.getHotkeys);
 
 export async function registerHotkey(entry: HotKeyEntry) {
   await commands.registerHotkey(entry);

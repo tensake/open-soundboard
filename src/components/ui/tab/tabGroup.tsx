@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Folder, FolderOpen, X, ListMusic, Heart } from "lucide-solid";
+import { Folder, FolderOpen, X, ListMusic, Heart } from "@lucide/solid";
 import AddTabMenu from "./addTabMenu";
 import {
   tabs,

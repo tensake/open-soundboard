@@ -3,14 +3,14 @@ import {
   For,
   Switch,
   Match,
-  onMount,
+  onSettled,
   createEffect,
   Show,
   onCleanup,
 } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import {
-  hotkeys,
+  initialHotkeys,
   refetchHotkeys,
   playSound,
   controlActions,
@@ -36,19 +36,19 @@ import Audio from "./components/layout/tabs/audio";
 import Settings from "./components/layout/tabs/settings";
 import SoundsList from "./components/ui/sounds/soundsList";
 import OnboardingScreen from "./components/layout/onboardingScreen";
-import { Transition } from "solid-transition-group";
+import { Transition } from "./components/ui/transition";
 import "./App.css";
 import { commands, HotKeyEntry } from "./bindings";
 
 export default function App() {
   const [activeTab, setActiveTab] = createSignal<UITabKind>(UITabKind.Dashboard);
-  onMount(async () => {
+  async function initialize() {
     // Register all active sounds
     const ids = await commands.getActiveSounds();
     ids.forEach((id) => registerSound(id, ""));
 
     // Register all hotkeys
-    for (const hk of hotkeys.latest ?? []) {
+    for (const hk of (await initialHotkeys) ?? []) {
       try {
         await commands.registerHotkey(hk);
       } catch (e) {
@@ -93,13 +93,13 @@ export default function App() {
 
     // Mark frontend as ready
     await commands.markAsReady();
-  });
+  }
+
+  onSettled(() => { void initialize(); });
 
   onCleanup(stopProgressPolling);
 
-  createEffect(() => {
-    // Apply custom css
-    const css = customCss();
+  createEffect(customCss, (css) => {
     if (css !== undefined) applyCustomCss(unwrapOrThrow(css));
   });
 

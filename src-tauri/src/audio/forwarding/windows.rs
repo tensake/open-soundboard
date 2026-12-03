@@ -21,9 +21,10 @@ use crate::types::AudioApp;
 /// Resolve the parent process ID for the given child process ID.
 fn resolve_target_pid(pid: u32) -> u32 {
     let refreshes = RefreshKind::nothing().with_processes(ProcessRefreshKind::everything());
-    let system = System::new_with_specifics(refreshes);
+    let system = System::new_with_specifics(refreshes).ok();
     system
-        .process(Pid::from_u32(pid))
+        .as_ref()
+        .and_then(|system| system.process(Pid::from_u32(pid)))
         .and_then(|p| p.parent())
         .map(|p| p.as_u32())
         .unwrap_or(pid)
@@ -32,12 +33,13 @@ fn resolve_target_pid(pid: u32) -> u32 {
 /// Get information like icon and name for a list of PIDs.
 fn get_info_pids(pids: HashSet<u32>) -> Vec<AudioApp> {
     let refreshes = RefreshKind::nothing().with_processes(ProcessRefreshKind::everything());
-    let system = System::new_with_specifics(refreshes);
+    let system = System::new_with_specifics(refreshes).ok();
 
     pids.into_iter()
         .map(|pid| {
             let name = system
-                .process(Pid::from_u32(pid))
+                .as_ref()
+                .and_then(|system| system.process(Pid::from_u32(pid)))
                 .map(|p| p.name().to_string_lossy().into_owned())
                 .unwrap_or_else(|| format!("PID {pid}"));
 
@@ -77,7 +79,7 @@ fn list_sessions_thread() -> Result<Vec<AudioApp>, String> {
 
     // Enumerate all render devices that are using output devices
     for device in &enumerator
-        .get_device_collection(&Direction::Render)
+        .get_device_collection(Direction::Render)
         .map_err(|e| format!("Failed to get render device collection: {e}"))?
     {
         let Ok(dev) = device else { continue };
@@ -141,7 +143,7 @@ pub fn forwarding_loop(
     let desired_format = WaveFormat::new(
         32,
         32,
-        &SampleType::Float,
+        SampleType::Float,
         cable_rate as usize,
         cable_channels,
         None,
@@ -153,7 +155,7 @@ pub fn forwarding_loop(
 
     // Initialize client and event handle
     audio_client
-        .initialize_client(&desired_format, &Direction::Capture, &mode)
+        .initialize_client(&desired_format, Direction::Capture, mode, None)
         .map_err(|e| format!("Failed to initialize process loopback client: {e}"))?;
     let event_handle = audio_client
         .set_get_eventhandle()

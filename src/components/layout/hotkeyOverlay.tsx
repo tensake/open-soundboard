@@ -1,5 +1,5 @@
-import { Show, createEffect, onCleanup } from "solid-js";
-import { Keyboard } from "lucide-solid";
+import { Show, createEffect } from "solid-js";
+import { Keyboard } from "@lucide/solid";
 
 interface HotkeyOverlayProps {
   capturingFor: string | null;
@@ -34,8 +34,8 @@ function buildBinding(e: KeyboardEvent): string {
 }
 
 export default function HotkeyOverlay(props: HotkeyOverlayProps) {
-  createEffect(() => {
-    if (!props.capturingFor) return;
+  createEffect(() => props.capturingFor, (capturingFor) => {
+    if (!capturingFor) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -51,7 +51,7 @@ export default function HotkeyOverlay(props: HotkeyOverlayProps) {
     };
 
     window.addEventListener("keydown", handleKeyDown);
-    onCleanup(() => window.removeEventListener("keydown", handleKeyDown));
+    return () => window.removeEventListener("keydown", handleKeyDown);
   });
 
   return (
