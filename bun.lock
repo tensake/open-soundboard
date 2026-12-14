@@ -5,7 +5,7 @@
     "": {
       "name": "open-soundboard",
       "dependencies": {
-        "@lucide/lab": "^0.22.0",
+        "@lucide/lab": "^0.24.0",
         "@lucide/solid": "^1.87.0",
         "@solid-primitives/transition-group": "^2.0.0",
         "@solidjs/web": "^2.0.4",
@@ -52,7 +52,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@lucide/lab": ["@lucide/lab@0.22.0", "", {}, "sha512-bkDCrISik1AMlP9kyvf5tRY6WNfhOgNVjaxLDtOKDij3H42phALNlTuE/gRhba5NoakTj5kD9emprhQsd6dXKg=="],
+    "@lucide/lab": ["@lucide/lab@0.24.0", "", {}, "sha512-RXX/nzYqvb1VApQkSGaEPHcldBvUoQXXR2rcbvZEjHdwdkurn6uYzELf7rqg2w1S2xhCY+NsfUG5MQ/XFb8Xog=="],
 
     "@lucide/solid": ["@lucide/solid@1.87.0", "", { "peerDependencies": { "solid-js": "^2.0.0-rc.0" } }, "sha512-zpvgVpmhOtxsa4zEe+T/sLRdP9YlOVl+kEEF7LD0QuGwZiEKmLvAR0v+8JwYEYYo+PrdeWy61zTiaH0QilC+Wg=="],
 
