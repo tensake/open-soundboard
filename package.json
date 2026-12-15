@@ -18,7 +18,7 @@
   },
   "license": "GPL-3.0",
   "dependencies": {
-    "@lucide/lab": "^0.22.0",
+    "@lucide/lab": "^0.24.0",
     "@lucide/solid": "^1.87.0",
     "@solid-primitives/transition-group": "^2.0.0",
     "@solidjs/web": "^2.0.4",
