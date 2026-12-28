@@ -7,6 +7,15 @@ use std::sync::{Arc, Mutex};
 
 use crate::audio::PlaybackState;
 
+pub fn wait_until_stopped(state: &AtomicU8) {
+    while !matches!(
+        PlaybackState::from(state.load(Ordering::Relaxed)),
+        PlaybackState::Stopped
+    ) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// Spawns an output stream thread that reads audio from the rx channel and writes it to the device.
 pub fn spawn_stream(
     device: Arc<cpal::Device>,
@@ -104,12 +113,7 @@ pub fn spawn_stream(
         }
 
         // Keep stream alive until stopped
-        while !matches!(
-            PlaybackState::from(state_kt.load(Ordering::Relaxed)),
-            PlaybackState::Stopped
-        ) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        wait_until_stopped(&state_kt);
         drop(stream);
     });
 }

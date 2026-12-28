@@ -81,10 +81,7 @@ pub fn listen_devices(app: tauri::AppHandle) {
             };
             let changed = device_name_changed(&slot.lock(), &new);
             if changed {
-                let name = new
-                    .as_ref()
-                    .and_then(|d| d.description().ok())
-                    .map(|desc| desc.name().to_string());
+                let name = device_name(&new);
                 log::info!("Using {label} device: {name:?}");
                 *slot.lock() = new;
             }
@@ -138,30 +135,36 @@ fn start_mic_forwarding(state: &AppState) {
     }
 }
 
+fn device_name(dev: &Option<Arc<cpal::Device>>) -> Option<String> {
+    dev.as_ref()
+        .and_then(|d| d.description().ok())
+        .map(|desc| desc.name().to_string())
+}
+
 fn device_name_changed(cur: &Option<Arc<cpal::Device>>, new: &Option<Arc<cpal::Device>>) -> bool {
-    let current_name = cur
-        .as_ref()
-        .and_then(|d| d.description().ok())
-        .map(|desc| desc.name().to_string());
-    let new_name = new
-        .as_ref()
-        .and_then(|d| d.description().ok())
-        .map(|desc| desc.name().to_string());
-    current_name != new_name
+    device_name(cur) != device_name(new)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn find_output_device(name_substr: &str, err_msg: &str) -> Result<cpal::Device, String> {
+    let host = cpal::default_host();
+    host.output_devices()
+        .map_err(|e| format!("Failed to list output devices: {e}"))?
+        .find(|d| {
+            d.description()
+                .map(|desc| desc.name().contains(name_substr))
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| err_msg.to_string())
 }
 
 /// On Windows, get VB-Audio virtual cable device.
 #[cfg(target_os = "windows")]
 pub fn get_cable() -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
-    host.output_devices()
-        .unwrap()
-        .find(|d| {
-            d.description()
-                .map(|desc| desc.name().contains("CABLE Input"))
-                .unwrap_or(false)
-        })
-        .ok_or("Virtual Cable not found. Install on https://vb-audio.com/Cable/".to_string())
+    find_output_device(
+        "CABLE Input",
+        "Virtual Cable not found. Install on https://vb-audio.com/Cable/",
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -228,33 +231,16 @@ fn create_virtual_sink() {
 #[cfg(target_os = "linux")]
 pub fn get_cable() -> Result<cpal::Device, String> {
     create_virtual_sink();
-
-    let host = cpal::default_host();
-    host.output_devices()
-        .unwrap()
-        .find(|d| {
-            d.description()
-                .map(|desc| desc.name().contains("OpenSoundBoard"))
-                .unwrap_or(false)
-        })
-        .ok_or("Virtual sink not found".to_string())
+    find_output_device("OpenSoundBoard", "Virtual sink not found")
 }
 
 /// On macOS, get BlackHole virtual audio device.
 #[cfg(target_os = "macos")]
 pub fn get_cable() -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
-    host.output_devices()
-        .unwrap()
-        .find(|d| {
-            d.description()
-                .map(|desc| desc.name().contains("BlackHole"))
-                .unwrap_or(false)
-        })
-        .ok_or(
-            "BlackHole not found. Install on https://github.com/ExistentialAudio/BlackHole"
-                .to_string(),
-        )
+    find_output_device(
+        "BlackHole",
+        "BlackHole not found. Install on https://github.com/ExistentialAudio/BlackHole",
+    )
 }
 
 /// Fallback for any other unsupported OS.

@@ -10,8 +10,9 @@ pub mod device;
 pub mod forwarding;
 pub mod helpers;
 pub mod mic;
-pub mod normalize;
 mod output;
+
+pub use helpers::normalize;
 
 /// State of the sound playback.
 #[repr(u8)]
@@ -152,8 +153,7 @@ pub fn play_sound(
     let (seek_tx, seek_rx) = mpsc::channel::<f32>();
 
     // Spawn audio processing thread
-    let path = path.to_owned();
-    let path_process = path.clone();
+    let path_process = path.to_owned();
     let state_process = state.clone();
     let frames_total_process = frames_total.clone();
     let frames_progress_process = frames_progress.clone();
