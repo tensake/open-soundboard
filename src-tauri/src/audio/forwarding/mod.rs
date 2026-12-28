@@ -28,6 +28,13 @@ impl ForwardingHandle {
         let clamped = vol.clamp(0.0, 1.0);
         self.volume.store(clamped.to_bits(), Ordering::Relaxed);
     }
+
+    pub fn is_done(&self) -> bool {
+        matches!(
+            PlaybackState::from(self.state.load(Ordering::Relaxed)),
+            PlaybackState::Stopped
+        )
+    }
 }
 
 pub fn get_audio_apps() -> Result<Vec<AudioApp>, Box<dyn std::error::Error>> {
@@ -40,26 +47,42 @@ pub fn get_audio_apps() -> Result<Vec<AudioApp>, Box<dyn std::error::Error>> {
     {
         linux::list_applications()
     }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err("App audio forwarding is not supported on this OS".into())
+    }
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub fn forward_app(
+    _id: u32,
+    _cable_device: Arc<cpal::Device>,
+    _volume: Arc<AtomicU32>,
+) -> Result<ForwardingHandle, Box<dyn std::error::Error>> {
+    Err("App audio forwarding is not supported on this OS".into())
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn forward_app(
     id: u32,
     cable_device: Arc<cpal::Device>,
     volume: Arc<AtomicU32>,
 ) -> Result<ForwardingHandle, Box<dyn std::error::Error>> {
     let state = Arc::new(AtomicU8::new(PlaybackState::Playing as u8));
-    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(8);
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
     let config = cable_device
         .default_output_config()
         .map_err(|e| format!("Failed to get cable device config: {e}"))?;
     let state_fwd = state.clone();
     let cable_rate = config.sample_rate();
     let cable_channels = config.channels() as usize;
+    let (prod, cons) = crate::audio::output::create_ring_buffer(cable_rate, cable_channels, 150);
 
     #[cfg(target_os = "windows")]
     {
         std::thread::spawn(move || {
-            if let Err(e) = windows::forwarding_loop(id, cable_rate, cable_channels, tx, state_fwd)
+            if let Err(e) = windows::forwarding_loop(id, cable_rate, cable_channels, prod, state_fwd)
             {
                 log::error!("Error while forwarding app audio: {e}");
             }
@@ -69,8 +92,9 @@ pub fn forward_app(
     #[cfg(target_os = "linux")]
     {
         std::thread::spawn(move || {
-            if let Err(e) = linux::start_forwarding(id, cable_rate, cable_channels, tx, state_fwd) {
-                eprintln!("Error while forwarding app audio: {e}");
+            if let Err(e) = linux::start_forwarding(id, cable_rate, cable_channels, prod, state_fwd)
+            {
+                log::error!("Error while forwarding app audio: {e}");
             }
         });
     }
@@ -78,11 +102,15 @@ pub fn forward_app(
     crate::audio::output::spawn_stream(
         cable_device,
         config,
-        rx,
+        cons,
         state.clone(),
         volume.clone(),
-        None,
+        Some(ready_tx),
     );
+
+    ready_rx
+        .recv()
+        .map_err(|_| "Audio thread died unexpectedly")??;
 
     Ok(ForwardingHandle { state, volume })
 }

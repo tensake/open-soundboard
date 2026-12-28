@@ -141,11 +141,12 @@ pub fn play_sound(
     let local_config = output_device
         .default_output_config()
         .map_err(|e| format!("Failed to get local device config: {e}"))?;
+    let local_rate = local_config.sample_rate();
     let local_channels = local_config.channels() as usize;
 
-    // Initialize channels, state and handle fields
-    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(8);
-    let (tx_local, rx_local) = mpsc::sync_channel::<Vec<f32>>(8);
+    // Initialize ring buffers, state and handle fields
+    let (prod, cons) = output::create_ring_buffer(cable_rate, cable_channels, 200);
+    let (prod_local, cons_local) = output::create_ring_buffer(local_rate, local_channels, 200);
     let state = Arc::new(AtomicU8::new(PlaybackState::Playing as u8));
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
     let frames_progress = Arc::new(AtomicU64::new(0));
@@ -166,6 +167,7 @@ pub fn play_sound(
             decode::DecodeConfig {
                 cable_rate,
                 cable_channels,
+                local_rate,
                 local_channels,
                 frames_total: frames_total_process,
                 frames_progress: frames_progress_process,
@@ -173,8 +175,8 @@ pub fn play_sound(
                 should_normalize: normalize_process,
                 normalization_gain: normalization_gain_process,
             },
-            tx,
-            tx_local,
+            prod,
+            prod_local,
             seek_rx,
             state_process,
         ) {
@@ -186,7 +188,7 @@ pub fn play_sound(
     output::spawn_stream(
         cable_device,
         config,
-        rx,
+        cons,
         state.clone(),
         volume.clone(),
         Some(ready_tx),
@@ -196,7 +198,7 @@ pub fn play_sound(
     output::spawn_stream(
         output_device,
         local_config,
-        rx_local,
+        cons_local,
         state.clone(),
         volume.clone(),
         None,

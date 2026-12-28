@@ -1,6 +1,8 @@
 //! Logic for microphone forwarding and controlling playback.
 
 use cpal::traits::{DeviceTrait, StreamTrait};
+use ringbuf::HeapProd;
+use ringbuf::traits::Producer;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -37,6 +39,7 @@ impl MicrophoneHandle {
     }
 
     /// Get the current pitch of the microphone.
+    #[allow(unused)]
     pub fn pitch(&self) -> f32 {
         f32::from_bits(self.pitch.load(Ordering::Relaxed))
     }
@@ -48,12 +51,12 @@ impl MicrophoneHandle {
     }
 }
 
-/// Microphone loop that reads audio from the input device and sends it to tx.
+/// Microphone loop that reads audio from the input device and pushes it to `prod`.
 fn microphone_loop(
     input_device: Arc<cpal::Device>,
     cable_rate: u32,
     cable_channels: usize,
-    tx: mpsc::SyncSender<Vec<f32>>,
+    mut prod: HeapProd<f32>,
     state: Arc<AtomicU8>,
     pitch: Arc<AtomicU32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -95,7 +98,10 @@ fn microphone_loop(
             if let Some(r) = &mut resampler {
                 match r.process(&chunk, 1.0) {
                     Ok(out) => chunk = out,
-                    Err(_) => return,
+                    Err(e) => {
+                        log::warn!("Mic resample failed: {e}");
+                        return;
+                    }
                 }
                 if chunk.is_empty() {
                     return;
@@ -108,8 +114,8 @@ fn microphone_loop(
                 return;
             }
 
-            // Send mic chunk without awaiting to maintain real-time
-            let _ = tx.try_send(pitched);
+            // Push mic chunk without blocking to maintain real-time
+            let _ = prod.push_slice(&pitched);
         },
         |e| log::error!("Mic input stream error: {e}"),
         None,
@@ -128,16 +134,21 @@ pub fn start_forwarding(
     input_device: Arc<cpal::Device>,
     cable_device: Arc<cpal::Device>,
     volume: f32,
+    pitch: f32,
 ) -> Result<MicrophoneHandle, Box<dyn std::error::Error>> {
     // Initialize
-    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(8);
     let state = Arc::new(AtomicU8::new(PlaybackState::Playing as u8));
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
-    let volume = Arc::new(AtomicU32::new(volume.to_bits()));
-    let pitch = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+    let volume = Arc::new(AtomicU32::new(volume.clamp(0.0, 3.0).to_bits()));
+    let pitch = Arc::new(AtomicU32::new(pitch.clamp(-12.0, 12.0).to_bits()));
     let config = cable_device
         .default_output_config()
         .map_err(|e| format!("Failed to get cable device config: {e}"))?;
+    let (prod, cons) = output::create_ring_buffer(
+        config.sample_rate(),
+        config.channels() as usize,
+        100,
+    );
 
     // Spawn microphone capture loop
     let state_mic = state.clone();
@@ -147,7 +158,7 @@ pub fn start_forwarding(
             input_device,
             config.sample_rate(),
             config.channels() as usize,
-            tx,
+            prod,
             state_mic,
             pitch_mic,
         ) {
@@ -159,7 +170,7 @@ pub fn start_forwarding(
     output::spawn_stream(
         cable_device,
         config,
-        rx,
+        cons,
         state.clone(),
         volume.clone(),
         Some(ready_tx),

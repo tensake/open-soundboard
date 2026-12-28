@@ -1,11 +1,43 @@
 //! Logic for writing audio to the device.
 
 use cpal::traits::{DeviceTrait, StreamTrait};
+use ringbuf::traits::{Consumer, Observer, Producer, Split};
+use ringbuf::{HeapCons, HeapProd, HeapRb};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 
 use crate::audio::PlaybackState;
+
+pub fn create_ring_buffer(
+    sample_rate: u32,
+    channels: usize,
+    buffer_ms: usize,
+) -> (HeapProd<f32>, HeapCons<f32>) {
+    let frames = (sample_rate as usize * buffer_ms) / 1000;
+    let capacity = (frames * channels).max(2048);
+    HeapRb::<f32>::new(capacity).split()
+}
+
+/// Writes all samples to `prod`, waiting briefly when full and stopping if stopped or closed.
+pub fn push_blocking(prod: &mut HeapProd<f32>, mut data: &[f32], state: &AtomicU8) -> bool {
+    while !data.is_empty() {
+        if matches!(
+            PlaybackState::from(state.load(Ordering::Relaxed)),
+            PlaybackState::Stopped
+        ) || !prod.read_is_held()
+        {
+            return false;
+        }
+
+        let pushed = prod.push_slice(data);
+        data = &data[pushed..];
+        if !data.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    true
+}
 
 pub fn wait_until_stopped(state: &AtomicU8) {
     while !matches!(
@@ -16,22 +48,20 @@ pub fn wait_until_stopped(state: &AtomicU8) {
     }
 }
 
-/// Spawns an output stream thread that reads audio from the rx channel and writes it to the device.
+/// Spawns an output stream thread that reads audio from the ring buffer and writes it to the device.
 pub fn spawn_stream(
     device: Arc<cpal::Device>,
     config: cpal::SupportedStreamConfig,
-    rx: mpsc::Receiver<Vec<f32>>,
+    mut cons: HeapCons<f32>,
     state: Arc<AtomicU8>,
     volume: Arc<AtomicU32>,
     ready_tx: Option<mpsc::SyncSender<Result<(), String>>>,
 ) {
     // Create output stream in a separate thread.
     // Spawn everything in a thread because Stream is !Send.
-    let leftover = Arc::new(Mutex::new(Vec::<f32>::new()));
     let state_cb = state.clone();
     let state_kt = state.clone();
     std::thread::spawn(move || {
-        let leftover_cb = leftover.clone();
         let stream = match device.build_output_stream(
             config.into(),
             move |data: &mut [f32], _| {
@@ -45,40 +75,16 @@ pub fn spawn_stream(
 
                 let raw_vol = f32::from_bits(volume.load(Ordering::Relaxed));
                 let gain = raw_vol * raw_vol;
-                let mut buf = leftover_cb.lock().unwrap();
-                let mut written = 0;
 
-                // Write until we fill output buffer
-                while written < data.len() {
-                    if buf.is_empty() {
-                        // Receive next chunk
-                        match rx.try_recv() {
-                            Ok(chunk) => *buf = chunk,
-                            // Fill with silence if no chunks are produced
-                            Err(mpsc::TryRecvError::Empty) => {
-                                data[written..].fill(0.0);
-                                break;
-                            }
-                            // Flag as stopped if the channel is closed
-                            Err(mpsc::TryRecvError::Disconnected) => {
-                                data[written..].fill(0.0);
-                                state_cb.store(PlaybackState::Stopped as u8, Ordering::Relaxed);
-                                break;
-                            }
-                        }
+                let read = cons.pop_slice(data);
+                for sample in &mut data[..read] {
+                    *sample *= gain;
+                }
+                if read < data.len() {
+                    data[read..].fill(0.0);
+                    if !cons.write_is_held() && cons.is_empty() {
+                        state_cb.store(PlaybackState::Stopped as u8, Ordering::Relaxed);
                     }
-
-                    // Copy as much as fits from leftover into output
-                    let take = (data.len() - written).min(buf.len());
-                    for (dst, src) in data[written..written + take].iter_mut().zip(&buf[..take]) {
-                        *dst = src * gain;
-                    }
-
-                    // Remove what was consumed from the buffer
-                    buf.drain(..take);
-
-                    // Keep track of written data
-                    written += take;
                 }
             },
             |e| {

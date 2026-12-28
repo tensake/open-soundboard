@@ -5,6 +5,16 @@ use symphonia::core::formats::{FormatOptions, FormatReader, TrackType, probe::Hi
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+/// Converts little-endian `f32` PCM bytes into samples.
+pub fn bytes_le_to_f32(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
 /// Parameters extracted from an audio file.
 pub struct AudioFileParams {
     pub format: Box<dyn FormatReader>,
@@ -29,21 +39,18 @@ impl AudioFileParams {
                 continue;
             }
 
-            let Ok(decoded) = self.decoder.decode(&packet) else {
-                continue;
+            let decoded = match self.decoder.decode(&packet) {
+                Ok(d) => d,
+                Err(e) => {
+                    log::warn!("Audio decode error: {e}");
+                    continue;
+                }
             };
 
             let byte_len = decoded.frames() * decoded.spec().channels().count() * 4;
             self.byte_buf.resize(byte_len, 0);
             decoded.copy_bytes_interleaved_as::<f32, _>(&mut self.byte_buf);
-            let samples = self
-                .byte_buf
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect();
-            return Ok(Some(samples));
+            return Ok(Some(bytes_le_to_f32(&self.byte_buf)));
         }
     }
 }

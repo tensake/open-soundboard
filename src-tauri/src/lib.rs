@@ -28,6 +28,7 @@ struct AppState {
     cache: cache::CacheDb,
 
     mic_handle: Mutex<Option<audio::mic::MicrophoneHandle>>,
+    mic_pitch: AtomicU32,
     cable_device: Mutex<Option<Arc<cpal::Device>>>,
     input_device: Mutex<Option<Arc<cpal::Device>>>,
     output_device: Mutex<Option<Arc<cpal::Device>>>,
@@ -243,12 +244,16 @@ pub fn run() {
                 window.set_decorations(false)?;
             }
 
-            // Sound cleanup thread
+            // Cleanup finished sounds and forwarders
             let playing_sounds_cleanup = playing_sounds.clone();
+            let forwarding_handles_cleanup = forwarding_handles.clone();
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                     playing_sounds_cleanup.lock().retain(|_, h| !h.is_done());
+                    forwarding_handles_cleanup
+                        .lock()
+                        .retain(|_, h| !h.is_done());
                 }
             });
 
@@ -291,6 +296,7 @@ pub fn run() {
                 cache,
 
                 mic_handle: Mutex::new(None),
+                mic_pitch: AtomicU32::new(0.0f32.to_bits()),
                 cable_device: Mutex::new(None),
                 input_device: Mutex::new(None),
                 output_device: Mutex::new(None),

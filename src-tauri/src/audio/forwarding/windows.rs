@@ -4,10 +4,12 @@
 //! - https://github.com/HEnquist/wasapi-rs/blob/master/examples/record_application.rs
 //! - https://github.com/HEnquist/wasapi-rs/blob/master/examples/processes.rs
 
+use ringbuf::HeapProd;
+use ringbuf::traits::Producer;
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, mpsc};
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 use wasapi::{
     AudioClient, DeviceEnumerator, Direction, SampleType, SessionState, StreamMode, WaveFormat,
@@ -16,11 +18,12 @@ use wasapi::{
 use windows_icons::get_icon_base64_by_process_id;
 
 use crate::audio::PlaybackState;
+use crate::audio::helpers::pcm;
 use crate::types::AudioApp;
 
 /// Resolve the parent process ID for the given child process ID.
 fn resolve_target_pid(pid: u32) -> u32 {
-    let refreshes = RefreshKind::nothing().with_processes(ProcessRefreshKind::everything());
+    let refreshes = RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing());
     let system = System::new_with_specifics(refreshes).ok();
     system
         .as_ref()
@@ -32,7 +35,7 @@ fn resolve_target_pid(pid: u32) -> u32 {
 
 /// Get information like icon and name for a list of PIDs.
 fn get_info_pids(pids: HashSet<u32>) -> Vec<AudioApp> {
-    let refreshes = RefreshKind::nothing().with_processes(ProcessRefreshKind::everything());
+    let refreshes = RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing());
     let system = System::new_with_specifics(refreshes).ok();
 
     pids.into_iter()
@@ -60,11 +63,10 @@ fn get_info_pids(pids: HashSet<u32>) -> Vec<AudioApp> {
 /// Thread is required to be `MTA`, and because `COM` can only be initialized
 /// once per thread, we need to create a new thread and initialize `COM` in it as `MTA`.
 pub fn list_sessions() -> Result<Vec<AudioApp>, Box<dyn Error>> {
-    std::thread::spawn(list_sessions_thread)
+    let apps = std::thread::spawn(list_sessions_thread)
         .join()
-        .map_err(|_| "Session enumeration thread panicked".to_string())
-        .and_then(|i| i)
-        .map_err(|e| -> Box<dyn Error> { e.into() })
+        .map_err(|_| "Session enumeration thread panicked")??;
+    Ok(apps)
 }
 
 fn list_sessions_thread() -> Result<Vec<AudioApp>, String> {
@@ -93,9 +95,9 @@ fn list_sessions_thread() -> Result<Vec<AudioApp>, String> {
         };
 
         // Get the number of session for device
-        let count = session_enumerator
-            .get_count()
-            .map_err(|e| format!("Failed to get session count: {e}"))?;
+        let Ok(count) = session_enumerator.get_count() else {
+            continue;
+        };
 
         // Collect all active sessions into PIDs
         for i in 0..count {
@@ -121,12 +123,12 @@ fn list_sessions_thread() -> Result<Vec<AudioApp>, String> {
     Ok(apps)
 }
 
-/// Capture audio from a single process using WASAPI and send to the tx channel.
+/// Capture audio from a single process using WASAPI and write it to `prod`.
 pub fn forwarding_loop(
     pid: u32,
     cable_rate: u32,
     cable_channels: usize,
-    tx: mpsc::SyncSender<Vec<f32>>,
+    mut prod: HeapProd<f32>,
     state: Arc<AtomicU8>,
 ) -> Result<(), Box<dyn Error>> {
     // Initialize COM and mark as MTA for process loopback
@@ -204,14 +206,12 @@ pub fn forwarding_loop(
             continue;
         }
 
-        // Convert usable bytes to f32 samples
-        let raw: Vec<u8> = data.drain(..usable_bytes).collect();
-        let samples: Vec<f32> = raw
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect();
+        // Convert usable bytes to f32 samples without an extra Vec<u8> copy
+        let contiguous = data.make_contiguous();
+        let samples = pcm::bytes_le_to_f32(&contiguous[..usable_bytes]);
+        data.drain(..usable_bytes);
 
-        let _ = tx.try_send(samples);
+        let _ = prod.push_slice(&samples);
     }
 
     audio_client
