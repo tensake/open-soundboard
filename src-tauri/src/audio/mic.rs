@@ -2,14 +2,14 @@
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use ringbuf::HeapProd;
-use ringbuf::traits::Producer;
+use ringbuf::traits::{Consumer, Observer, Producer};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc;
 
+use crate::audio::helpers::channels;
 use crate::audio::helpers::pitch::PitchShifter;
 use crate::audio::helpers::resample::ChunkResampler;
-use crate::audio::helpers::channels;
 use crate::audio::{PlaybackState, output};
 
 /// Handle for controlling the microphone output.
@@ -76,9 +76,11 @@ fn microphone_loop(
     // Initialize pitch shifter for each channel
     let mut pitch_shifter = PitchShifter::new(cable_channels, cable_rate)?;
 
+    // Ring buffer between the real-time input callback and this processing thread
+    let (mut in_prod, mut in_cons) = output::create_ring_buffer(input_rate, input_channels, 50);
+
     // Start the stream
     let state_cb = state.clone();
-    let pitch_cb = pitch.clone();
     let stream = input_device.build_input_stream(
         input_config.into(),
         move |data: &[f32], _| {
@@ -89,41 +91,61 @@ fn microphone_loop(
                 return;
             }
 
-            let semitones = f32::from_bits(pitch_cb.load(Ordering::Relaxed));
-
-            // Channel remix to match cable
-            let mut chunk = channels::remix(data, input_channels, cable_channels);
-
-            // Resample if needed
-            if let Some(r) = &mut resampler {
-                match r.process(&chunk, 1.0) {
-                    Ok(out) => chunk = out,
-                    Err(e) => {
-                        log::warn!("Mic resample failed: {e}");
-                        return;
-                    }
-                }
-                if chunk.is_empty() {
-                    return;
-                }
+            let vacant_frames = in_prod.vacant_len() / input_channels;
+            let copy = (vacant_frames * input_channels).min(data.len());
+            if copy > 0 {
+                let _ = in_prod.push_slice(&data[..copy]);
             }
-
-            // Pitch shift if needed
-            let pitched = pitch_shifter.process(chunk, semitones);
-            if pitched.is_empty() {
-                return;
-            }
-
-            // Push mic chunk without blocking to maintain real-time
-            let _ = prod.push_slice(&pitched);
         },
         |e| log::error!("Mic input stream error: {e}"),
         None,
     )?;
     stream.play()?;
 
-    // Keep stream alive until stopped
-    output::wait_until_stopped(&state);
+    // Process captured audio on this worker thread until stopped
+    let buf_frames = (input_rate as usize / 100).max(128);
+    let mut raw_buf = vec![0.0f32; buf_frames * input_channels];
+    while !matches!(
+        PlaybackState::from(state.load(Ordering::Relaxed)),
+        PlaybackState::Stopped
+    ) {
+        let avail_frames = in_cons.occupied_len() / input_channels;
+        let to_read = (avail_frames * input_channels).min(raw_buf.len());
+        if to_read == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            continue;
+        }
+
+        let read = in_cons.pop_slice(&mut raw_buf[..to_read]);
+        if read == 0 {
+            continue;
+        }
+
+        let semitones = f32::from_bits(pitch.load(Ordering::Relaxed));
+
+        // Channel remix to match cable
+        let mut chunk = channels::remix(&raw_buf[..read], input_channels, cable_channels);
+
+        // Resample if needed
+        if let Some(r) = &mut resampler {
+            match r.process(&chunk, 1.0) {
+                Ok(out) => chunk = out,
+                Err(e) => {
+                    log::warn!("Mic resample failed: {e}");
+                    continue;
+                }
+            }
+            if chunk.is_empty() {
+                continue;
+            }
+        }
+
+        // Pitch shift if needed
+        let pitched = pitch_shifter.process(chunk, semitones);
+        if !pitched.is_empty() {
+            let _ = prod.push_slice(&pitched);
+        }
+    }
     drop(stream);
 
     Ok(())
@@ -144,11 +166,8 @@ pub fn start_forwarding(
     let config = cable_device
         .default_output_config()
         .map_err(|e| format!("Failed to get cable device config: {e}"))?;
-    let (prod, cons) = output::create_ring_buffer(
-        config.sample_rate(),
-        config.channels() as usize,
-        100,
-    );
+    let (prod, cons) =
+        output::create_ring_buffer(config.sample_rate(), config.channels() as usize, 100);
 
     // Spawn microphone capture loop
     let state_mic = state.clone();
