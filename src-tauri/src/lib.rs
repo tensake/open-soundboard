@@ -163,6 +163,7 @@ pub fn run() {
             cmd::edit_tab,
             cmd::remove_tab,
             cmd::move_tab,
+            cmd::copy_sounds_to_tab,
             cmd::get_custom_css,
             cmd::save_custom_css,
             cmd::install_noctalia_template,

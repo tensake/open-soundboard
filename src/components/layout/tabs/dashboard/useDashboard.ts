@@ -1,6 +1,8 @@
 import { createEffect, createSignal, onSettled } from "solid-js";
 import { createRequest } from "../../../../lib/request";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { PhysicalPosition } from "@tauri-apps/api/dpi";
 import {
   tabs,
   refetchHotkeys,
@@ -17,6 +19,7 @@ import {
   removeTab,
   editTab,
   unwrap,
+  ALLOWED_AUDIO_EXT,
 } from "../../../../lib";
 import { commands, HotKeyEntry, SoundConfig } from "../../../../bindings";
 import { SortOrder } from "../../../../lib";
@@ -25,7 +28,59 @@ export function useDashboard() {
   const [searchQuery, setSearchQuery] = createSignal<string | null>(null);
   const [sortOrder, setSortOrder] = createSignal<SortOrder>("Default");
   const [capturingFor, setCapturingFor] = createSignal<string | null>(null);
+  const [isDraggingOver, setIsDraggingOver] = createSignal(false);
   const [soundsHistory, { refetch: refetchSoundsHistory }] = createRequest(commands.getSoundsHistory);
+  let listEl: HTMLDivElement | undefined;
+  const setListEl = (el: HTMLDivElement) => {
+    listEl = el;
+  };
+
+  const isOverList = (pos: PhysicalPosition) => {
+    if (!listEl) return false;
+    const tab = currentTab()?.[0];
+    if (!tab || tab.kind === "favourite") return false;
+
+    const rect = listEl.getBoundingClientRect();
+    const scale = window.devicePixelRatio || 1;
+    const x = pos.x / scale;
+    const y = pos.y / scale;
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  };
+
+  const addPathsToCurrentTab = async (paths: string[]) => {
+    const tab = currentTab()?.[0];
+    if (!tab) return;
+
+    const valid = paths.filter((f) => {
+      const name = f.split(/[\\/]/).pop() ?? "";
+      const dot = name.lastIndexOf(".");
+      if (dot <= 0) return false;
+      const ext = name.slice(dot + 1).toLowerCase();
+      return ALLOWED_AUDIO_EXT.has(ext);
+    });
+    if (!valid.length) return;
+
+    if (tab.kind === "user") {
+      const existing = new Set(tab.sounds ?? []);
+      const deduped = valid.filter((f) => !existing.has(f));
+      if (!deduped.length) return;
+      await editTab({ ...tab, sounds: [...(tab.sounds ?? []), ...deduped] });
+    } else if (tab.kind === "directory") {
+      const res = await commands.copySoundsToTab(tab.id, valid);
+      if (res.status === "error") {
+        console.error("Failed to copy sounds to tab:", res.error);
+        return;
+      }
+      if (!res.data.length) return;
+    } else {
+      return;
+    }
+
+    const updated = await commands.getTab(tab.id);
+    if (updated && currentTab()?.[0].id === tab.id) {
+      setCurrentTab(updated);
+    }
+  };
 
   // Refresh current tab every 2 seconds
   onSettled(() => {
@@ -41,6 +96,38 @@ export function useDashboard() {
       }
     }, 2000);
     return () => clearInterval(interval);
+  });
+
+  // Listen for native file drops over the sounds list while the dashboard is mounted
+  onSettled(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const { payload } = event;
+        if (payload.type === "enter" || payload.type === "over") {
+          setIsDraggingOver(isOverList(payload.position));
+        } else if (payload.type === "drop") {
+          const over = isOverList(payload.position);
+          setIsDraggingOver(false);
+          if (over) void addPathsToCurrentTab(payload.paths);
+        } else {
+          setIsDraggingOver(false);
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch((err) => {
+        console.error("Failed to register drag-drop listener:", err);
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   });
 
   const getSoundCfg = (path: string): SoundConfig | null =>
@@ -165,31 +252,23 @@ export function useDashboard() {
   };
 
   const handleAddSounds = async () => {
-    const allowed = new Set(["mp3", "wav", "flac", "vorbis", "ogg", "isomp4", "aac", "pcm"]);
     const tab = currentTab()?.[0];
     if (!tab || tab.kind !== "user") return;
     const selected = await open({
       multiple: true,
-      filters: [{ name: "Audio", extensions: [...allowed.values()] }],
+      filters: [{ name: "Audio", extensions: [...ALLOWED_AUDIO_EXT.values()] }],
     });
     if (!selected) return;
-    const files = (Array.isArray(selected) ? selected : [selected])
-      .filter(f => {
-        const ext = f.split(".").pop()?.toLowerCase();
-        return ext && allowed.has(ext);
-      });
-    const existing = new Set(tab.sounds ?? []);
-    const deduped = files.filter(f => !existing.has(f));
-    if (!deduped.length) return;
-    await editTab({ ...tab, sounds: [...(tab.sounds ?? []), ...deduped] });
-    const updated = await commands.getTab(tab.id);
-    if (updated) setCurrentTab(updated);
+    const files = Array.isArray(selected) ? selected : [selected];
+    await addPathsToCurrentTab(files);
   };
 
   return {
     searchQuery, setSearchQuery,
     sortOrder, setSortOrder,
     capturingFor, setCapturingFor,
+    isDraggingOver,
+    setListEl,
     soundsConfig,
     filteredSounds,
     sortedSounds,

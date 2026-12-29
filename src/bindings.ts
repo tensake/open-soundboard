@@ -40,6 +40,7 @@ export const commands = {
 	editTab: (tab: Tab_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<void>("edit_tab", { tab }, options),
 	removeTab: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("remove_tab", { id }, options),
 	moveTab: (id: string, idx: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("move_tab", { id, idx }, options),
+	copySoundsToTab: (tabId: string, paths: string[], options?: InvokeOptions) => typedError<string[], string>(__TAURI_INVOKE("copy_sounds_to_tab", { tabId, paths }, options)),
 	getCustomCss: (options?: InvokeOptions) => typedError<string, string>(__TAURI_INVOKE("get_custom_css", undefined, options)),
 	saveCustomCss: (css: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("save_custom_css", { css }, options)),
 	installNoctaliaTemplate: (options?: InvokeOptions) => typedError<string, string>(__TAURI_INVOKE("install_noctalia_template", undefined, options)),
