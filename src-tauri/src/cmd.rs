@@ -320,6 +320,26 @@ pub fn move_tab(state: tauri::State<AppState>, id: String, idx: u32) {
 
 #[tauri::command]
 #[specta::specta]
+pub fn copy_sounds_to_tab(
+    state: tauri::State<AppState>,
+    tab_id: String,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let dest_dir = {
+        let cfg = state.cfg.lock();
+        let tab = cfg.get_tab(tab_id).ok_or("Tab not found")?;
+        if tab.kind != types::TabKind::Directory {
+            return Err("Target tab is not a directory tab".into());
+        }
+        std::path::PathBuf::from(tab.path.ok_or("Directory tab has no path")?)
+    };
+
+    log::debug!("Copying {} sound(s) to {}", paths.len(), dest_dir.display());
+    config::tab::copy_sounds_to_dir(&dest_dir, &paths)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn get_hotkeys(state: State<AppState>) -> Vec<types::HotKeyEntry> {
     state.cfg.lock().get_hotkeys()
 }

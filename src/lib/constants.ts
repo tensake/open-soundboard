@@ -5,6 +5,16 @@ import { UITabKind, PlaylistMode } from "./types";
 export const CONTROL_ACTIONS = ["Mute", "MicMute", "StopAll", "PauseResumeAll"];
 export const PLAYLIST_ORDER: PlaylistMode[] = ["disabled", "repeat", "shuffle"];
 export const SORT_ORDER = ["Default", "Size", "Date", "Duration"];
+export const ALLOWED_AUDIO_EXT = new Set([
+  "mp3",
+  "wav",
+  "flac",
+  "vorbis",
+  "ogg",
+  "isomp4",
+  "aac",
+  "pcm",
+]);
 
 export const TABS = {
   [UITabKind.Dashboard]: { icon: DashboardIcon },

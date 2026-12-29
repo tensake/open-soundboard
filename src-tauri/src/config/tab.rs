@@ -5,11 +5,60 @@ use crate::config;
 use crate::types;
 use mp3_duration;
 use rayon::prelude::*;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const ALLOWED_FILE_EXT: [&str; 8] = [
     "mp3", "wav", "flac", "vorbis", "ogg", "isomp4", "aac", "pcm",
 ];
+
+/// Copy valid audio files into passed `dest_dir`.
+pub fn copy_sounds_to_dir(dest_dir: &Path, paths: &[String]) -> Result<Vec<String>, String> {
+    let dest = fs::canonicalize(dest_dir).map_err(|e| e.to_string())?;
+    let mut added = Vec::new();
+
+    for raw in paths {
+        // Check if the file is allowed
+        let src = PathBuf::from(raw);
+        let is_allowed = src.is_file()
+            && src
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| ALLOWED_FILE_EXT.contains(&e.to_lowercase().as_str()))
+                .unwrap_or(false);
+        if !is_allowed {
+            continue;
+        }
+
+        // Skip already existing file in directory
+        if let Ok(src_canon) = fs::canonicalize(&src)
+            && src_canon.parent() == Some(dest.as_path())
+        {
+            continue;
+        }
+
+        // Prepare the file to be copied
+        let Some(file_name) = src.file_name() else {
+            continue;
+        };
+        let mut dest = dest_dir.join(file_name);
+        if dest.exists() {
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("sound");
+            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let mut n = 1;
+            while dest.exists() {
+                dest = dest_dir.join(format!("{stem} ({n}).{ext}"));
+                n += 1;
+            }
+        }
+
+        // Copy the file and mark as added
+        fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+        added.push(dest.to_string_lossy().into_owned());
+    }
+
+    Ok(added)
+}
 
 fn get_duration(cache: &CacheDb, path: &PathBuf) -> u64 {
     let hash = crate::cache::get_file_key(&path.to_string_lossy()).unwrap_or_default();
