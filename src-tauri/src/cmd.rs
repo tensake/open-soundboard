@@ -67,12 +67,12 @@ pub fn play_sound(
     // Record the sound in history
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_millis() as u64;
     let _ = state.cache.record_sound(timestamp, &path);
 
     // Spawn a thread to calculate normalization gain if needed
-    if cached_gain.is_none() {
+    if normalize && cached_gain.is_none() {
         std::thread::spawn(move || {
             let state = app_handle.state::<AppState>();
             let file_key = match crate::cache::get_file_key(&path) {
@@ -133,10 +133,11 @@ pub fn seek_sound(id: u32, secs: f32, state: State<AppState>) {
 #[tauri::command]
 #[specta::specta]
 pub fn set_general_volume(volume: f32, state: State<AppState>) {
+    let clamped = volume.clamp(0.0, 1.0);
     for h in state.playing_sounds.lock().values() {
-        h.set_volume(volume);
+        h.set_volume(clamped);
     }
-    state.cfg.lock().volume = volume;
+    state.cfg.lock().volume = clamped;
 }
 
 #[tauri::command]
@@ -231,23 +232,26 @@ pub fn set_forward_volume(
 #[tauri::command]
 #[specta::specta]
 pub fn set_mic_volume(volume: f32, state: tauri::State<AppState>) {
+    let clamped = volume.clamp(0.0, 3.0);
     if let Some(h) = state.mic_handle.lock().as_ref() {
-        h.set_volume(volume)
+        h.set_volume(clamped)
     }
-    state.cfg.lock().mic_volume = volume;
+    state.cfg.lock().mic_volume = clamped;
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn get_mic_pitch(state: tauri::State<AppState>) -> f32 {
-    state.mic_handle.lock().as_ref().map_or(0.0, |h| h.pitch())
+    f32::from_bits(state.mic_pitch.load(Ordering::Relaxed))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn set_mic_pitch(semitones: f32, state: State<AppState>) {
+    let clamped = semitones.clamp(-12.0, 12.0);
+    state.mic_pitch.store(clamped.to_bits(), Ordering::Relaxed);
     if let Some(h) = state.mic_handle.lock().as_ref() {
-        h.set_pitch(semitones)
+        h.set_pitch(clamped)
     }
 }
 

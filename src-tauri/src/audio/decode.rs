@@ -1,21 +1,21 @@
 //! Provides methods for decoding an audio file.
 
-use crate::audio::helpers;
-use rubato::{
-    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
-    WindowFunction, calculate_cutoff,
-};
+use crate::audio::PlaybackState;
+use crate::audio::helpers::channels;
+use crate::audio::helpers::pcm;
+use crate::audio::helpers::resample::ChunkResampler;
+use crate::audio::output;
+use ringbuf::HeapProd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use symphonia::core::formats::{SeekMode, SeekTo};
 use symphonia::core::units::Time;
 
-use crate::audio::PlaybackState;
-
 pub struct DecodeConfig {
     pub cable_rate: u32,
     pub cable_channels: usize,
+    pub local_rate: u32,
     pub local_channels: usize,
     pub frames_total: Arc<AtomicU64>,
     pub frames_progress: Arc<AtomicU64>,
@@ -24,46 +24,27 @@ pub struct DecodeConfig {
     pub normalization_gain: Arc<AtomicU32>,
 }
 
-/// Decodes an audio file and sends the resampled chunks to tx.
+/// Decodes an audio file and writes the resampled chunks to the output ring buffers.
 ///
 /// This function is blocking and should be run in a separate thread.
 pub fn decode_loop(
     path: &str,
     cfg: DecodeConfig,
-    tx: mpsc::SyncSender<Vec<f32>>,
-    tx_local: mpsc::SyncSender<Vec<f32>>,
+    mut prod: HeapProd<f32>,
+    mut prod_local: HeapProd<f32>,
     rx_seek: mpsc::Receiver<f32>,
     state: Arc<AtomicU8>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut audio_params = helpers::probe_audio_file(path)?;
+    let mut audio_params = pcm::probe_audio_file(path)?;
 
-    // Configure resampler
-    let params = SincInterpolationParameters {
-        sinc_len: 64,
-        f_cutoff: Some(calculate_cutoff::<f32>(64, WindowFunction::Blackman2)),
-        interpolation: SincInterpolationType::Linear,
-        oversampling_factor: 128,
-        window: WindowFunction::Blackman2,
-    };
     let base_ratio = cfg.cable_rate as f64 / audio_params.rate as f64;
-    let resample_channels = if audio_params.channels == 2 && cfg.cable_channels == 1 {
-        1
-    } else {
-        audio_params.channels
-    };
-
-    // Initialize resampler
-    let mut resampler = Some(
-        Async::<f32>::new_sinc(
-            base_ratio,
-            3.0,
-            &params,
-            1024,
-            resample_channels,
-            FixedAsync::Input,
-        )
-        .map_err(|e| format!("Failed to create resampler: {e}"))?,
-    );
+    let mut resampler = ChunkResampler::new(base_ratio, 3.0, cfg.cable_channels)?;
+    let mut local_resampler = (cfg.local_rate != cfg.cable_rate)
+        .then(|| {
+            let local_ratio = cfg.local_rate as f64 / audio_params.rate as f64;
+            ChunkResampler::new(local_ratio, 3.0, cfg.local_channels)
+        })
+        .transpose()?;
 
     // Set total frame count
     if let Some(n) = audio_params.num_frames {
@@ -72,7 +53,6 @@ pub fn decode_loop(
     }
 
     // Process audio chunks in a loop
-    let mut leftover: Vec<f32> = Vec::new();
     loop {
         // Respect stop signal from handle
         if matches!(
@@ -84,87 +64,38 @@ pub fn decode_loop(
 
         // Check for seek
         if let Ok(secs) = rx_seek.try_recv() {
+            let target_secs = secs.max(0.0) as f64;
+            let Some(time) = Time::try_from_secs_f64(target_secs) else {
+                log::warn!("Invalid seek time: {secs}");
+                continue;
+            };
             match audio_params.format.seek(
                 SeekMode::Accurate,
                 SeekTo::Time {
-                    time: Time::try_from_secs_f64(secs as f64).unwrap_or(Time::ZERO),
+                    time,
                     track_id: Some(audio_params.track_id),
                 },
             ) {
                 Ok(_) => {
-                    // Reset decoder
                     audio_params.decoder.reset();
-                    if let Some(r) = &mut resampler {
+                    resampler.reset();
+                    if let Some(r) = &mut local_resampler {
                         r.reset();
                     }
-                    leftover.clear();
 
-                    // Update progress
-                    let current_frames = (secs as f64 * cfg.cable_rate as f64) as u64;
+                    let current_frames = (target_secs * cfg.cable_rate as f64) as u64;
                     cfg.frames_progress.store(current_frames, Ordering::Relaxed);
                 }
                 Err(e) => log::error!("Seek failed: {e}"),
             }
         }
 
-        // Read the next packet and verify track id
-        let packet = match audio_params.format.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break,
-            Err(e) => return Err(format!("Packet read error: {e}").into()),
-        };
-        if packet.track_id != audio_params.track_id {
-            continue;
-        }
-
         // Decode packet
-        let Ok(decoded) = audio_params.decoder.decode(&packet) else {
-            continue;
+        let Some(mut chunk) = audio_params.next_f32_chunk()? else {
+            break;
         };
 
-        // Convert to interleaved
-        let mut bytes = vec![0u8; decoded.frames() * decoded.spec().channels().count() * 4];
-        decoded.copy_bytes_interleaved_as::<f32, _>(&mut bytes);
-        let mut chunk: Vec<f32> = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
-
-        // Downmix for cable if needed
-        if audio_params.channels == 2 && cfg.cable_channels == 1 {
-            chunk = chunk
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| (c[0] + c[1]) * 0.707)
-                .collect();
-        }
-
-        // Update progress
-        let source_frames = (chunk.len() / resample_channels) as u64;
-        let cable_equiv_frames = (source_frames as f64 * base_ratio) as u64;
-        cfg.frames_progress
-            .fetch_add(cable_equiv_frames, Ordering::Relaxed);
-
-        // Resample to match cable sample rate if needed
-        if let Some(r) = &mut resampler {
-            let current_speed = f32::from_bits(cfg.speed.load(Ordering::Relaxed)) as f64;
-            chunk = helpers::resample_chunk(
-                &mut leftover,
-                &chunk,
-                r,
-                resample_channels,
-                base_ratio,
-                current_speed,
-            )?;
-            if chunk.is_empty() {
-                continue;
-            }
-        }
-
-        // Normalize if needed
+        // Normalize before resampling so both outputs share the same gain
         if cfg.should_normalize.load(Ordering::Relaxed) {
             let gain = f32::from_bits(cfg.normalization_gain.load(Ordering::Relaxed));
             for s in chunk.iter_mut() {
@@ -172,15 +103,29 @@ pub fn decode_loop(
             }
         }
 
-        // Upmix for local output if needed
-        let local_chunk = if cfg.cable_channels == 1 && 2 == cfg.local_channels {
-            chunk.iter().flat_map(|&s| [s, s]).collect()
+        let current_speed = f32::from_bits(cfg.speed.load(Ordering::Relaxed)) as f64;
+
+        // Remix and resample for cable output
+        let cable_in = channels::remix(&chunk, audio_params.channels, cfg.cable_channels);
+        let source_frames = (cable_in.len() / cfg.cable_channels) as u64;
+        let cable_equiv_frames = (source_frames as f64 * base_ratio) as u64;
+        cfg.frames_progress
+            .fetch_add(cable_equiv_frames, Ordering::Relaxed);
+
+        let cable_out = resampler.process(&cable_in, current_speed)?;
+
+        // Remix (and resample if local sample rate differs) for local output
+        let local_out = if let Some(r) = &mut local_resampler {
+            let local_in = channels::remix(&chunk, audio_params.channels, cfg.local_channels);
+            r.process(&local_in, current_speed)?
         } else {
-            chunk.clone()
+            channels::remix(&cable_out, cfg.cable_channels, cfg.local_channels)
         };
 
-        // Send to local and cable output stream
-        if tx.send(chunk).is_err() || tx_local.send(local_chunk).is_err() {
+        if !cable_out.is_empty() && !output::push_blocking(&mut prod, &cable_out, &state) {
+            break;
+        }
+        if !local_out.is_empty() && !output::push_blocking(&mut prod_local, &local_out, &state) {
             break;
         }
     }

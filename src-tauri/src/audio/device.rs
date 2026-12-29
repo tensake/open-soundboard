@@ -3,11 +3,11 @@
 
 use crate::AppState;
 use crate::audio;
-use crate::cmd;
 use crate::types;
 use cpal::traits::{DeviceTrait, HostTrait};
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tauri::Manager;
 use tauri_specta::Event;
 
@@ -48,7 +48,10 @@ pub fn listen_devices(app: tauri::AppHandle) {
     loop {
         let state = match app.try_state::<AppState>() {
             Some(s) => s,
-            None => continue,
+            None => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            }
         };
 
         // Helper function to poll for a device and update state
@@ -81,10 +84,7 @@ pub fn listen_devices(app: tauri::AppHandle) {
             };
             let changed = device_name_changed(&slot.lock(), &new);
             if changed {
-                let name = new
-                    .as_ref()
-                    .and_then(|d| d.description().ok())
-                    .map(|desc| desc.name().to_string());
+                let name = device_name(&new);
                 log::info!("Using {label} device: {name:?}");
                 *slot.lock() = new;
             }
@@ -109,7 +109,9 @@ pub fn listen_devices(app: tauri::AppHandle) {
 
         if output_changed {
             log::info!("Output device changed, stopping all sounds...");
-            cmd::stop_all_sounds(state.clone());
+            for (_, h) in state.playing_sounds.lock().drain() {
+                h.stop();
+            }
         }
 
         std::thread::sleep(std::time::Duration::from_secs(5));
@@ -117,19 +119,19 @@ pub fn listen_devices(app: tauri::AppHandle) {
 }
 
 fn start_mic_forwarding(state: &AppState) {
-    let mut mic = state.mic_handle.lock();
-    if let Some(handle) = mic.take() {
+    if let Some(handle) = state.mic_handle.lock().take() {
         handle.stop();
     }
 
-    let input = state.input_device.lock();
-    let cable = state.cable_device.lock();
+    let input_dev = state.input_device.lock().clone();
+    let cable_dev = state.cable_device.lock().clone();
     let volume = state.cfg.lock().mic_volume;
-    if let (Some(input_dev), Some(cable_dev)) = (input.as_ref(), cable.as_ref()) {
-        match audio::mic::start_forwarding(input_dev.clone(), cable_dev.clone(), volume) {
+    let pitch = f32::from_bits(state.mic_pitch.load(Ordering::Relaxed));
+    if let (Some(input_dev), Some(cable_dev)) = (input_dev, cable_dev) {
+        match audio::mic::start_forwarding(input_dev, cable_dev, volume, pitch) {
             Ok(handle) => {
                 log::info!("Mic forwarding restarted with new device");
-                *mic = Some(handle);
+                *state.mic_handle.lock() = Some(handle);
             }
             Err(e) => {
                 log::warn!("Failed to restart mic forwarding: {e}");
@@ -138,30 +140,36 @@ fn start_mic_forwarding(state: &AppState) {
     }
 }
 
+fn device_name(dev: &Option<Arc<cpal::Device>>) -> Option<String> {
+    dev.as_ref()
+        .and_then(|d| d.description().ok())
+        .map(|desc| desc.name().to_string())
+}
+
 fn device_name_changed(cur: &Option<Arc<cpal::Device>>, new: &Option<Arc<cpal::Device>>) -> bool {
-    let current_name = cur
-        .as_ref()
-        .and_then(|d| d.description().ok())
-        .map(|desc| desc.name().to_string());
-    let new_name = new
-        .as_ref()
-        .and_then(|d| d.description().ok())
-        .map(|desc| desc.name().to_string());
-    current_name != new_name
+    device_name(cur) != device_name(new)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn find_output_device(name_substr: &str, err_msg: &str) -> Result<cpal::Device, String> {
+    let host = cpal::default_host();
+    host.output_devices()
+        .map_err(|e| format!("Failed to list output devices: {e}"))?
+        .find(|d| {
+            d.description()
+                .map(|desc| desc.name().contains(name_substr))
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| err_msg.to_string())
 }
 
 /// On Windows, get VB-Audio virtual cable device.
 #[cfg(target_os = "windows")]
 pub fn get_cable() -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
-    host.output_devices()
-        .unwrap()
-        .find(|d| {
-            d.description()
-                .map(|desc| desc.name().contains("CABLE Input"))
-                .unwrap_or(false)
-        })
-        .ok_or("Virtual Cable not found. Install on https://vb-audio.com/Cable/".to_string())
+    find_output_device(
+        "CABLE Input",
+        "Virtual Cable not found. Install on https://vb-audio.com/Cable/",
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -191,16 +199,29 @@ fn create_virtual_sink() {
         return;
     }
 
-    // Clean up previous sinks
-    let _ = std::process::Command::new("pactl")
-        .args(["unload-module", "module-remap-source"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    // Clean up only OpenSoundBoard's previous remap-source module
+    if let Ok(output) = std::process::Command::new("pactl")
+        .args(["list", "modules", "short"])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if line.contains("module-remap-source")
+                && line.contains("source_name=OpenSoundBoard_Input")
+                && let Some(id) = line.split_whitespace().next()
+                && let Err(e) = std::process::Command::new("pactl")
+                    .args(["unload-module", id])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+            {
+                log::warn!("Failed to unload old virtual mic module {id}: {e}");
+            }
+        }
+    }
 
     // Create null sink
     if !sink_exists {
-        let _ = std::process::Command::new("pactl")
+        match std::process::Command::new("pactl")
             .args([
                 "load-module",
                 "module-null-sink",
@@ -208,11 +229,16 @@ fn create_virtual_sink() {
                 "sink_properties=device.description=OpenSoundBoard_Output device.class=abstract",
             ])
             .stdout(std::process::Stdio::null())
-            .status();
+            .status()
+        {
+            Ok(s) if s.success() => {}
+            Ok(s) => log::warn!("pactl failed to create virtual sink: {s}"),
+            Err(e) => log::warn!("Failed to run pactl for virtual sink: {e}"),
+        }
     }
 
     // Create virtual microphone
-    let _ = std::process::Command::new("pactl")
+    match std::process::Command::new("pactl")
         .args([
             "load-module",
             "module-remap-source",
@@ -221,44 +247,32 @@ fn create_virtual_sink() {
             "source_properties=device.description=OpenSoundBoard_Input device.class=abstract device.type=virtual",
         ])
         .stdout(std::process::Stdio::null())
-        .status();
+        .status()
+    {
+        Ok(s) if s.success() => {}
+        Ok(s) => log::warn!("pactl failed to create virtual mic: {s}"),
+        Err(e) => log::warn!("Failed to run pactl for virtual mic: {e}"),
+    }
 }
 
 /// On Linux, get virtual sink.
 #[cfg(target_os = "linux")]
 pub fn get_cable() -> Result<cpal::Device, String> {
     create_virtual_sink();
-
-    let host = cpal::default_host();
-    host.output_devices()
-        .unwrap()
-        .find(|d| {
-            d.description()
-                .map(|desc| desc.name().contains("OpenSoundBoard"))
-                .unwrap_or(false)
-        })
-        .ok_or("Virtual sink not found".to_string())
+    find_output_device("OpenSoundBoard", "Virtual sink not found")
 }
 
 /// On macOS, get BlackHole virtual audio device.
 #[cfg(target_os = "macos")]
 pub fn get_cable() -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
-    host.output_devices()
-        .unwrap()
-        .find(|d| {
-            d.description()
-                .map(|desc| desc.name().contains("BlackHole"))
-                .unwrap_or(false)
-        })
-        .ok_or(
-            "BlackHole not found. Install on https://github.com/ExistentialAudio/BlackHole"
-                .to_string(),
-        )
+    find_output_device(
+        "BlackHole",
+        "BlackHole not found. Install on https://github.com/ExistentialAudio/BlackHole",
+    )
 }
 
 /// Fallback for any other unsupported OS.
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-pub fn get_cable() -> cpal::Device {
-    panic!("Your OS is not supported.")
+pub fn get_cable() -> Result<cpal::Device, String> {
+    Err("Your OS is not supported.".to_string())
 }

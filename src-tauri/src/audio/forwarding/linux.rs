@@ -1,4 +1,7 @@
 use crate::audio::PlaybackState;
+use crate::audio::helpers::pcm;
+use crate::audio::output;
+use ringbuf::HeapProd;
 
 use crate::types::AudioApp;
 use pipewire::{
@@ -119,7 +122,7 @@ pub fn list_applications() -> Result<Vec<AudioApp>, Box<dyn std::error::Error>> 
 }
 
 /// Helper to create POD to configure stream
-fn create_pod(rate: u32, channels: u32) -> Vec<u8> {
+fn create_pod(rate: u32, channels: u32) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut info = AudioInfoRaw::new();
     info.set_format(AudioFormat::F32LE);
     info.set_rate(rate);
@@ -133,16 +136,16 @@ fn create_pod(rate: u32, channels: u32) -> Vec<u8> {
     });
 
     let (pod_bytes, _) = PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &value)
-        .expect("failed to serialize audio pod");
-    pod_bytes.into_inner()
+        .map_err(|e| format!("Failed to serialize audio pod: {e}"))?;
+    Ok(pod_bytes.into_inner())
 }
 
-/// Capture audio using pipewire and forward it to tx.
+/// Capture audio using pipewire and write it to `prod`.
 pub fn start_forwarding(
     pid: u32,
     cable_rate: u32,
     cable_channels: usize,
-    tx: mpsc::SyncSender<Vec<f32>>,
+    mut prod: HeapProd<f32>,
     state: Arc<AtomicU8>,
 ) -> Result<(), Box<dyn Error>> {
     let (node_tx, node_rx) = mpsc::sync_channel::<Vec<f32>>(8);
@@ -179,8 +182,11 @@ pub fn start_forwarding(
             }
         }
 
-        if let Some(chunk) = mixed {
-            let _ = tx.send(chunk);
+        if let Some(chunk) = mixed
+            && !output::push_blocking(&mut prod, &chunk, &state)
+        {
+            let _ = stop_tx.send(());
+            break;
         }
     }
 
@@ -205,7 +211,7 @@ fn capture_audio_thread(
     let nodes: Rc<RefCell<HashSet<u32>>> = Rc::new(RefCell::new(HashSet::new()));
     let streams: StreamMap = Rc::new(RefCell::new(HashMap::new()));
 
-    let pod_bytes = create_pod(rate, channels);
+    let pod_bytes = create_pod(rate, channels)?;
 
     let _stop = stop_rx.attach(mainloop.loop_(), {
         let mainloop = mainloop.clone();
@@ -261,10 +267,21 @@ fn capture_audio_thread(
                         }
 
                         // Connect the stream to the node for capturing
-                        let Ok((stream, listener)) =
-                            connect_stream(&core, global.id, &pod_bytes, node_tx.clone())
-                        else {
-                            return;
+                        let (stream, listener) = match connect_stream(
+                            &core,
+                            global.id,
+                            &pod_bytes,
+                            node_tx.clone(),
+                        ) {
+                            Ok(pair) => pair,
+                            Err(e) => {
+                                log::warn!(
+                                    "Failed to connect PipeWire stream to node {}: {e}",
+                                    global.id
+                                );
+                                nodes.borrow_mut().remove(&global.id);
+                                return;
+                            }
                         };
 
                         // Keep the stream and listener alive while the node exists
@@ -335,13 +352,7 @@ fn connect_stream(
 
             // Extract audio from buffer into f32 samples
             let end = (chunk_offset + chunk_size).min(bytes.len());
-            let slice = &bytes[chunk_offset..end];
-            let samples: Vec<f32> = slice
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect();
+            let samples = pcm::bytes_le_to_f32(&bytes[chunk_offset..end]);
 
             // Finally, send audio samples to node_tx
             if !samples.is_empty() {
@@ -349,10 +360,10 @@ fn connect_stream(
             }
         })
         .register()
-        .expect("failed to register stream listener");
+        .map_err(|e| format!("Failed to register stream listener: {e}"))?;
 
     // Connect the stream to the node for capturing
-    let pod = Pod::from_bytes(pod_bytes).expect("invalid pod bytes");
+    let pod = Pod::from_bytes(pod_bytes).ok_or("Invalid audio pod bytes")?;
     stream.connect(
         Direction::Input,
         Some(node_id),
