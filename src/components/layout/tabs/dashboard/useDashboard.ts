@@ -32,15 +32,28 @@ import {
   dashboardFocus,
   setDashboardFocus,
   setHotkeyCaptureActive,
+  setYtdlpOverlayOpen,
   setTabRenameRequest,
 } from "../../../../lib";
-import { commands, HotKeyEntry, SoundConfig } from "../../../../bindings";
+import { commands, events, HotKeyEntry, SoundConfig, UrlDownloadItem } from "../../../../bindings";
+import { setAlerts } from "../../../../lib/alert";
+import type { YtdlpModalState } from "../../../overlays/ytdlpOverlay";
+
+export interface PendingDownload {
+  url: string;
+  title: string;
+  tabId: string;
+  percent: number;
+  status: string;
+}
 
 export function useDashboard() {
   const [searchQuery, setSearchQuery] = createSignal<string | null>(null);
   const [sortOrder, setSortOrder] = createSignal<SortOrder>("Default");
   const [capturingFor, setCapturingFor] = createSignal<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = createSignal(false);
+  const [ytdlpState, setYtdlpState] = createSignal<YtdlpModalState>({ phase: "closed" });
+  const [pendingDownloads, setPendingDownloads] = createSignal<PendingDownload[]>([]);
   const [soundsHistory, { refetch: refetchSoundsHistory }] = createRequest(commands.getSoundsHistory);
   let listEl: HTMLDivElement | undefined;
   let searchInputEl: HTMLInputElement | undefined;
@@ -216,10 +229,107 @@ export function useDashboard() {
   createEffect(capturingFor, (path) => {
     setHotkeyCaptureActive(path !== null);
   });
+  createEffect(
+    () => ytdlpState().phase,
+    (phase) => { setYtdlpOverlayOpen(phase !== "closed"); },
+  );
   onCleanup(() => {
     setHotkeyCaptureActive(false);
+    setYtdlpOverlayOpen(false);
     setDashboardFocus("sounds");
   });
+
+  onSettled(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    events.ytdlpProgressEvent
+      .listen((e) => {
+        const p = e.payload;
+        setPendingDownloads((prev) =>
+          prev.map((d) =>
+            d.url === p.url
+              ? { ...d, percent: p.percent ?? d.percent, status: p.status }
+              : d,
+          ),
+        );
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
+  const closeYtdlpOverlay = () => {
+    setYtdlpState({ phase: "closed" });
+  };
+
+  const handleOpenUrl = async (url: string) => {
+    const tab = currentTab()?.[0];
+    if (!tab) return;
+    setYtdlpState({ phase: "loading", url });
+
+    const res = await commands.probeUrl(url);
+    if (ytdlpState().phase !== "loading") return;
+    if (res.status === "error") {
+      setYtdlpState({ phase: "error", message: res.error });
+      return;
+    }
+
+    const destination =
+      tab.kind === "directory" && tab.path
+        ? tab.path
+        : await commands.getDownloadsDir();
+    setYtdlpState({ phase: "ready", result: res.data, destination });
+  };
+
+  const tabPendingDownloads = () => {
+    const tabId = currentTab()?.[0].id;
+    return tabId ? pendingDownloads().filter((d) => d.tabId === tabId) : [];
+  };
+
+  const handleConfirmDownload = async (items: UrlDownloadItem[]) => {
+    const tab = currentTab()?.[0];
+    if (!tab || !items.length) return;
+
+    const urls = new Set(items.map((i) => i.url));
+    setPendingDownloads((prev) => [
+      ...items.map((i) => ({
+        url: i.url,
+        title: i.title,
+        tabId: tab.id,
+        percent: 0,
+        status: "Queued",
+      })),
+      ...prev.filter((d) => !urls.has(d.url)),
+    ]);
+    setSearchQuery(null);
+    setYtdlpState({ phase: "closed" });
+
+    const res = await commands.downloadFromUrl(tab.id, items);
+    setPendingDownloads((prev) => prev.filter((d) => !urls.has(d.url)));
+
+    if (res.status === "error") {
+      setAlerts((prev) => [
+        ...prev,
+        { kind: "Error", title: "Download failed", message: res.error },
+      ]);
+      return;
+    }
+
+    if (tab.kind === "favourite") {
+      await refetchSoundsConfig();
+    }
+    const updated = await commands.getTab(tab.id);
+    if (updated && currentTab()?.[0].id === tab.id) {
+      setCurrentTab(updated);
+    }
+  };
 
   const jumpToTab = (idx: number) => {
     const all = tabs();
@@ -411,6 +521,11 @@ export function useDashboard() {
     sortOrder, setSortOrder,
     capturingFor, setCapturingFor,
     isDraggingOver,
+    ytdlpState,
+    tabPendingDownloads,
+    handleOpenUrl,
+    handleConfirmDownload,
+    closeYtdlpOverlay,
     setListEl,
     setSearchInputEl,
     soundNav,

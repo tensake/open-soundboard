@@ -54,12 +54,16 @@ export const commands = {
 	getSoundsConfig: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: SoundConfig }>("get_sounds_config", undefined, options),
 	clearAllCache: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("clear_all_cache", undefined, options)),
 	getSoundsHistory: (options?: InvokeOptions) => typedError<string[], string>(__TAURI_INVOKE("get_sounds_history", undefined, options)),
+	probeUrl: (url: string, options?: InvokeOptions) => typedError<UrlProbeResult_Serialize, string>(__TAURI_INVOKE("probe_url", { url }, options)),
+	downloadFromUrl: (tabId: string, items: UrlDownloadItem_Deserialize[], options?: InvokeOptions) => typedError<string[], string>(__TAURI_INVOKE("download_from_url", { tabId, items }, options)),
+	getDownloadsDir: (options?: InvokeOptions) => __TAURI_INVOKE<string>("get_downloads_dir", undefined, options),
 };
 
 /** Events */
 export const events = {
 	alertDismissEvent: makeEvent<AlertDismissEvent, AlertDismissEvent>("alert-dismiss-event"),
 	alertEvent: makeEvent<AlertEvent, AlertEvent>("alert-event"),
+	ytdlpProgressEvent: makeEvent<YtdlpProgressEvent, YtdlpProgressEvent>("ytdlp-progress-event"),
 };
 
 /* Types */
@@ -158,6 +162,82 @@ export type Tab_Serialize = {
 	path: string | null,
 	sounds: string[],
 };
+
+/**  Item confirmed by the user for download. */
+export type UrlDownloadItem = UrlDownloadItem_Serialize | UrlDownloadItem_Deserialize;
+
+/**  Item confirmed by the user for download. */
+export type UrlDownloadItem_Deserialize = {
+	url: string,
+	title: string,
+	start_secs?: number | null,
+	end_secs?: number | null,
+};
+
+/**  Item confirmed by the user for download. */
+export type UrlDownloadItem_Serialize = {
+	url: string,
+	title: string,
+	start_secs: number | null,
+	end_secs: number | null,
+};
+
+/**  Single item returned by probing a URL with yt-dlp. */
+export type UrlEntry = UrlEntry_Serialize | UrlEntry_Deserialize;
+
+/**  Single item returned by probing a URL with yt-dlp. */
+export type UrlEntry_Deserialize = {
+	url: string,
+	title: string,
+	filename: string,
+	duration: number,
+	ext?: string | null,
+	acodec?: string | null,
+	filesize: number,
+	will_convert: boolean,
+};
+
+/**  Single item returned by probing a URL with yt-dlp. */
+export type UrlEntry_Serialize = {
+	url: string,
+	title: string,
+	filename: string,
+	duration: number,
+	ext: string | null,
+	acodec: string | null,
+	filesize: number,
+	will_convert: boolean,
+};
+
+/**  Result of probing a URL (single media item or playlist). */
+export type UrlProbeResult = UrlProbeResult_Serialize | UrlProbeResult_Deserialize;
+
+/**  Result of probing a URL (single media item or playlist). */
+export type UrlProbeResult_Deserialize = {
+	is_playlist: boolean,
+	title: string,
+	entries: UrlEntry_Deserialize[],
+};
+
+/**  Result of probing a URL (single media item or playlist). */
+export type UrlProbeResult_Serialize = {
+	is_playlist: boolean,
+	title: string,
+	entries: UrlEntry_Serialize[],
+};
+
+/**  Progress update emitted while downloading via yt-dlp. */
+export type YtdlpProgress = {
+	url: string,
+	current: number,
+	total: number,
+	title: string,
+	percent: number | null,
+	status: string,
+};
+
+/**  Event emitted during yt-dlp downloads. */
+export type YtdlpProgressEvent = YtdlpProgress;
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

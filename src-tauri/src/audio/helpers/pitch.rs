@@ -51,7 +51,8 @@ impl PitchShifter {
             let mut offset = 0;
             while leftover.len() - offset >= CHUNK_SIZE {
                 let input = &leftover[offset..offset + CHUNK_SIZE];
-                let shifted = self.shifters[ch].shift(input, semitones, CHUNK_SIZE, self.sample_rate);
+                let shifted =
+                    self.shifters[ch].shift(input, semitones, CHUNK_SIZE, self.sample_rate);
                 shifted_channels[ch].extend_from_slice(shifted);
                 offset += CHUNK_SIZE;
             }

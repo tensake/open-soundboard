@@ -7,6 +7,7 @@ export const PLAYLIST_ORDER: PlaylistMode[] = ["disabled", "repeat", "shuffle"];
 export const SORT_ORDER = ["Default", "Size", "Date", "Duration"];
 export const ALLOWED_AUDIO_EXT = new Set([
   "mp3",
+  "m4a",
   "wav",
   "flac",
   "vorbis",

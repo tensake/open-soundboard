@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { Music } from "@lucide/solid";
+import { Loader2, Music } from "@lucide/solid";
 import { useDashboard } from "./useDashboard";
 import {
   tabs,
@@ -8,7 +8,8 @@ import {
   sounds,
 } from "../../../../lib";
 import { alerts } from "../../../../lib/alert";
-import HotkeyOverlay from "../../hotkeyOverlay";
+import HotkeyOverlay from "../../../overlays/hotkeyOverlay";
+import YtdlpOverlay from "../../../overlays/ytdlpOverlay";
 import AlertItem from "../../../ui/alert";
 import SoundItem from "../../../ui/sounds/soundItem";
 import UpdateNotification from "../../../ui/updateNotification";
@@ -24,6 +25,11 @@ export default function Dashboard() {
     capturingFor,
     setCapturingFor,
     isDraggingOver,
+    ytdlpState,
+    tabPendingDownloads,
+    handleOpenUrl,
+    handleConfirmDownload,
+    closeYtdlpOverlay,
     setListEl,
     setSearchInputEl,
     soundNav,
@@ -52,6 +58,12 @@ export default function Dashboard() {
         onCancel={() => setCapturingFor(null)}
       />
 
+      <YtdlpOverlay
+        state={ytdlpState()}
+        onConfirm={handleConfirmDownload}
+        onClose={closeYtdlpOverlay}
+      />
+
       {/* Updater */}
       <UpdateNotification />
 
@@ -68,6 +80,7 @@ export default function Dashboard() {
         onAddUserTab={handleAddUserTab}
         onAddSounds={handleAddSounds}
         onPlay={handlePlay}
+        onOpenUrl={handleOpenUrl}
         searchInputRef={setSearchInputEl}
       />
 
@@ -101,9 +114,41 @@ export default function Dashboard() {
               </div>
             }
           >
+            <For each={tabPendingDownloads()}>
+              {(dl, i) => (
+                <div
+                  class={`flex items-center gap-2 px-3 py-1 border-l border-surface-0 ${
+                    i() % 2 !== 0 ? "bg-(--background-color)" : "bg-mantle"
+                  }`}
+                >
+                  <Loader2 class="w-3 h-3 text-primary-400 animate-spin shrink-0" />
+                  <span class="text-sm truncate flex-1 text-subtext-0">
+                    {dl.title}
+                  </span>
+                  <div class="flex items-center gap-3 shrink-0 text-xs text-subtext-0">
+                    <Show when={dl.status !== "Downloading"}>
+                      <span>{dl.status}</span>
+                    </Show>
+                    <div class="w-24 h-1.5 rounded bg-surface-1 overflow-hidden">
+                      <div
+                        class="h-full bg-primary-400 transition-all duration-150"
+                        style={{ width: `${Math.min(100, Math.max(0, dl.percent))}%` }}
+                      />
+                    </div>
+                    <span class="w-9 text-right tabular-nums">
+                      {Math.round(dl.percent)}%
+                    </span>
+                  </div>
+                </div>
+              )}
+            </For>
             <For
               each={sortedSounds()}
-              fallback={<p class="text-sm text-subtext-0 p-4">No sound files are found in this tab.</p>}
+              fallback={
+                <Show when={tabPendingDownloads().length === 0}>
+                  <p class="text-sm text-subtext-0 p-4">No sound files are found in this tab.</p>
+                </Show>
+              }
             >
               {(sound, i) => (
                 <SoundItem

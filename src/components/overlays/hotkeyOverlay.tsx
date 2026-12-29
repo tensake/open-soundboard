@@ -1,5 +1,6 @@
-import { Show, createEffect } from "solid-js";
+import { createEffect } from "solid-js";
 import { Keyboard } from "@lucide/solid";
+import Overlay from "./overlay";
 
 interface HotkeyOverlayProps {
   capturingFor: string | null;
@@ -55,23 +56,17 @@ export default function HotkeyOverlay(props: HotkeyOverlayProps) {
   });
 
   return (
-    <Show when={props.capturingFor}>
-      <div
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-        onClick={() => props.onCancel()}
-      >
-        <div
-          class="bg-surface-0 rounded-lg p-8 flex flex-col items-center gap-2 shadow-xl"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Keyboard class="w-8 h-8 text-blue" />
-          <p class="text-text font-medium">Press a key combination</p>
-          <p class="text-subtext-0 text-sm truncate max-w-xs">
-            {props.capturingFor!.split(/[\\/]/).pop()}
-          </p>
-          <p class="text-subtext-1 pt-2 text-xs">Click Escape to cancel</p>
-        </div>
-      </div>
-    </Show>
+    <Overlay
+      open={!!props.capturingFor}
+      onClose={props.onCancel}
+      class="p-8 flex flex-col items-center gap-2"
+    >
+      <Keyboard class="w-8 h-8 text-blue" />
+      <p class="text-text font-medium">Press a key combination</p>
+      <p class="text-subtext-0 text-sm truncate max-w-xs">
+        {props.capturingFor?.split(/[\\/]/).pop()}
+      </p>
+      <p class="text-subtext-1 pt-2 text-xs">Click Escape to cancel</p>
+    </Overlay>
   );
 }
