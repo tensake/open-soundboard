@@ -16,9 +16,12 @@ import {
   normalization,
   handleSpeedSlider,
   unwrap,
+  cycleIndex,
+  registerKeybindings,
+  setHotkeyCaptureActive,
 } from "../../../lib";
 import { HotKeyEntry, commands } from "../../../bindings";
-import { For, createSignal, Switch, Match } from "solid-js";
+import { For, createEffect, createSignal, onCleanup, onSettled, Switch, Match } from "solid-js";
 import HotkeyOverlay from "../hotkeyOverlay";
 import HotKeyItem from "../../ui/hotkeys/hotkeyItem";
 import SettingSlider from "../../ui/settings/settingSlider";
@@ -34,6 +37,113 @@ export default function Settings() {
   const [draftCss, setDraftCss] = createSignal("");
   const [capturingHotkey, setCapturingHotkey] =
     createSignal<HotKeyEntry | null>(null);
+  let contentEl: HTMLDivElement | undefined;
+  let activeControlEl: HTMLElement | undefined;
+  let activeRowEl: HTMLElement | undefined;
+  let controlIdx = -1;
+  let rowSubIdx = 0;
+
+  const HIGHLIGHT = ["ring-2", "ring-primary-400", "ring-offset-1", "ring-offset-base"];
+
+  const getRowItems = (row: HTMLElement) =>
+    Array.from(row.querySelectorAll<HTMLElement>("button:not(:disabled), [data-kb-item]"));
+
+  const setActiveControl = (el: HTMLElement | undefined) => {
+    activeControlEl?.classList.remove(...HIGHLIGHT);
+    activeControlEl = el;
+    activeControlEl?.classList.add(...HIGHLIGHT);
+    activeControlEl?.scrollIntoView({ block: "nearest" });
+  };
+
+  const clearHighlight = () => {
+    setActiveControl(undefined);
+    activeRowEl = undefined;
+    controlIdx = -1;
+    rowSubIdx = 0;
+  };
+
+  const getControls = () =>
+    Array.from(
+      contentEl?.querySelectorAll<HTMLElement>(
+        "input, textarea, button:not(:disabled), [data-kb-row]",
+      ) ?? [],
+    ).filter((el) => el.hasAttribute("data-kb-row") || !el.closest("[data-kb-row]"));
+
+  const moveControl = (delta: number) => {
+    const items = getControls();
+    if (!items.length) return;
+    controlIdx = controlIdx === -1 ? (delta > 0 ? 0 : items.length - 1) : cycleIndex(controlIdx, delta, items.length);
+    const target = items[controlIdx];
+    if (target.hasAttribute("data-kb-row")) {
+      activeRowEl = target;
+      const rowItems = getRowItems(target);
+      // Default to the binding badge on the right; `h` moves left to delete
+      rowSubIdx = Math.max(0, rowItems.length - 1);
+      setActiveControl(rowItems[rowSubIdx]);
+    } else {
+      activeRowEl = undefined;
+      rowSubIdx = 0;
+      setActiveControl(target);
+    }
+  };
+
+  const moveHorizontal = (dir: number) => {
+    if (activeRowEl) {
+      const rowItems = getRowItems(activeRowEl);
+      if (rowItems.length < 2) return;
+      rowSubIdx = cycleIndex(rowSubIdx, dir, rowItems.length);
+      setActiveControl(rowItems[rowSubIdx]);
+      return;
+    }
+    if (!(activeControlEl instanceof HTMLInputElement) || activeControlEl.type !== "range") return;
+    if (dir > 0) activeControlEl.stepUp();
+    else activeControlEl.stepDown();
+    activeControlEl.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  const switchSettingsTab = (delta: number) => {
+    const idx = SETTINGS_TABS.findIndex((t) => t.id === activeTab());
+    setActiveTab(SETTINGS_TABS[cycleIndex(idx, delta, SETTINGS_TABS.length)].id);
+    clearHighlight();
+  };
+
+  createEffect(capturingHotkey, (hk) => { setHotkeyCaptureActive(hk !== null); });
+  onCleanup(() => setHotkeyCaptureActive(false));
+
+  // Hotkeys
+  onSettled(() => {
+    const unbindNav = registerKeybindings(
+      {
+        j: () => moveControl(1),
+        k: () => moveControl(-1),
+        ArrowDown: (e) => { e.preventDefault(); moveControl(1); },
+        ArrowUp: (e) => { e.preventDefault(); moveControl(-1); },
+        h: () => moveHorizontal(-1),
+        l: () => moveHorizontal(1),
+      },
+      { allowRepeat: true },
+    );
+
+    const unbindActions = registerKeybindings({
+      Tab: (e) => { e.preventDefault(); switchSettingsTab(1); },
+      "Shift+Tab": (e) => { e.preventDefault(); switchSettingsTab(-1); },
+      Enter: (e) => {
+        if (!activeControlEl) return;
+        if (activeControlEl instanceof HTMLTextAreaElement || (activeControlEl instanceof HTMLInputElement && activeControlEl.type === "text")) {
+          e.preventDefault();
+          activeControlEl.focus();
+        } else {
+          activeControlEl.click();
+        }
+      },
+      Escape: () => clearHighlight(),
+    });
+
+    return () => {
+      unbindNav();
+      unbindActions();
+    };
+  });
 
   const handleCapture = async (binding: string) => {
     const current = capturingHotkey();
@@ -81,7 +191,7 @@ export default function Settings() {
       </nav>
 
       {/* Content */}
-      <div class="flex-1 overflow-y-auto p-6">
+      <div ref={(el) => (contentEl = el)} class="flex-1 overflow-y-auto p-6">
         <Transition name="fade" mode="out-in">
           <Switch>
             {/* Audio tab */}
@@ -142,6 +252,9 @@ export default function Settings() {
                     rows={16}
                     placeholder="Enter your own css here."
                     value={unwrap(customCss())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") e.currentTarget.blur();
+                    }}
                     onInput={(e) => {
                       const val = e.currentTarget.value;
                       setDraftCss(val);

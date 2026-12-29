@@ -9,7 +9,10 @@ export default function HotKeyItem(props: {
   onStartCapture: (hotkey: HotKeyEntry) => void;
 }) {
   return (
-    <div class="flex items-center justify-between gap-4 px-3 py-2 rounded-md transition-all bg-surface-0 hover:bg-surface-1">
+    <div
+      data-kb-row
+      class="flex items-center justify-between gap-4 px-3 py-2 rounded-md transition-all bg-surface-0 hover:bg-surface-1"
+    >
       {/* Unregister button */}
       <div class="flex items-center gap-3 min-w-0 flex-1">
         <Button
@@ -34,6 +37,7 @@ export default function HotKeyItem(props: {
       {/* Binding */}
       <div class="shrink-0">
         <kbd
+          data-kb-item
           class="px-2 py-1 text-xs bg-mantle text-primary-400 rounded cursor-pointer select-none"
           onClick={() => props.onStartCapture(props.hotkey)}
         >

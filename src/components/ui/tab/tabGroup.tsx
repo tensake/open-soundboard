@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { Folder, FolderOpen, X, ListMusic, Heart } from "@lucide/solid";
 import AddTabMenu from "./addTabMenu";
 import {
@@ -9,6 +9,7 @@ import {
   refetchTabs,
   currentTab,
   setCurrentTab,
+  tabRenameRequest,
 } from "../../../lib";
 import { SoundFile, Tab } from "../../../bindings";
 
@@ -22,8 +23,24 @@ export default function TabGroup(props: TabGroupProps) {
   const [draggedTabId, setDraggedTabId] = createSignal<string | null>(null);
   const [editingTabId, setEditingTabId] = createSignal<string | null>(null);
   const [editingName, setEditingName] = createSignal("");
+  const tabRefs = new Map<string, HTMLDivElement>();
 
   const isCurrentTab = (tab: Tab) => currentTab()?.[0].id === tab.id;
+
+  createEffect(
+    () => currentTab()?.[0].id,
+    (id) => {
+      if (id) tabRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    },
+  );
+
+  createEffect(tabRenameRequest, (count) => {
+    if (!count) return;
+    const tab = currentTab()?.[0];
+    if (!tab) return;
+    setEditingTabId(tab.id);
+    setEditingName(tab.name);
+  });
 
   const startDrag = (tabId: string) => {
     setDraggedTabId(tabId);
@@ -47,6 +64,7 @@ export default function TabGroup(props: TabGroupProps) {
       <For each={tabs()}>
         {([tab, sounds]: [Tab, SoundFile[]]) => (
           <div
+            ref={(el) => tabRefs.set(tab.id, el)}
             class={`group flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer rounded-t select-none transition-colors shrink-0 w-36 ${
               isCurrentTab(tab)
                 ? "bg-enabled text-primary-400"

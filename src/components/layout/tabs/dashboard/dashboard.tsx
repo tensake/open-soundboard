@@ -25,6 +25,9 @@ export default function Dashboard() {
     setCapturingFor,
     isDraggingOver,
     setListEl,
+    setSearchInputEl,
+    soundNav,
+    selectSoundOnMouseMove,
     filteredSounds,
     sortedSounds,
     soundInHistory,
@@ -64,6 +67,7 @@ export default function Dashboard() {
         onAddUserTab={handleAddUserTab}
         onAddSounds={handleAddSounds}
         onPlay={handlePlay}
+        searchInputRef={setSearchInputEl}
       />
 
       {/* Sounds list */}
@@ -102,10 +106,13 @@ export default function Dashboard() {
                   currentTab={currentTab()?.[0] ?? null}
                   isPlaying={sounds.some(s => s.path === sound.path && !s.paused)}
                   isRecent={soundInHistory(sound.path)}
+                  selected={soundNav.selectedKey() === sound.path}
                   sound={sound}
                   odd={i() % 2 !== 0}
                   registered={findHotkeyForSound(sound.path)}
                   soundConfig={getSoundCfg(sound.path)}
+                  ref={soundNav.setRef(sound.path)}
+                  onSelect={(e) => selectSoundOnMouseMove(sound.path, e)}
                   onPlay={() => handlePlay(sound.path)}
                   onStartCapture={() => setCapturingFor(sound.path)}
                   onUnregister={(e) => handleUnregister(e, sound.path)}

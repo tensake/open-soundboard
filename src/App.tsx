@@ -30,12 +30,21 @@ import {
   unwrapOrThrow,
   refetchCustomCss,
   noctaliaInstalled,
+  helpOpen,
+  setHelpOpen,
+  dashboardFocus,
+  setDashboardFocus,
+  cycleIndex,
+  registerKeybindings,
+  adjustMasterVolume,
+  adjustMicVolume,
 } from "./lib";
 import Dashboard from "./components/layout/tabs/dashboard/dashboard";
 import Audio from "./components/layout/tabs/audio";
 import Settings from "./components/layout/tabs/settings";
 import SoundsList from "./components/ui/sounds/soundsList";
 import OnboardingScreen from "./components/layout/onboardingScreen";
+import KeybindingsOverlay from "./components/layout/keybindingsOverlay";
 import { Transition } from "./components/ui/transition";
 import "./App.css";
 import { commands, HotKeyEntry } from "./bindings";
@@ -97,6 +106,57 @@ export default function App() {
 
   onSettled(() => { void initialize(); });
 
+  // Hotkeys
+  onSettled(() => {
+    const appTabs = Object.values(UITabKind);
+    const switchAppTab = (delta: number) => {
+      const next = appTabs[cycleIndex(appTabs.indexOf(activeTab()), delta, appTabs.length)];
+      setActiveTab(next);
+      if (next !== UITabKind.Dashboard) setDashboardFocus("sounds");
+    };
+
+    const unbindHelp = registerKeybindings(
+      {
+        "[Shift]+?": (e) => {
+          e.preventDefault();
+          setHelpOpen((open) => !open);
+        },
+        Escape: () => {
+          if (helpOpen()) setHelpOpen(false);
+        },
+      },
+      { allowWhenHelpOpen: true },
+    );
+
+    const unbindActions = registerKeybindings({
+      "Shift+J": () => switchAppTab(1),
+      "Shift+K": () => switchAppTab(-1),
+      Space: (e) => {
+        if (activeTab() === UITabKind.Dashboard && dashboardFocus() === "playing") return;
+        e.preventDefault();
+        void controlActions.PauseResumeAll();
+      },
+      "Shift+S": () => void controlActions.StopAll(),
+      m: () => void controlActions.MicMute(),
+    });
+
+    const unbindVolume = registerKeybindings(
+      {
+        "-": () => adjustMasterVolume(-5),
+        "=": () => adjustMasterVolume(5),
+        "[Shift]+_": () => adjustMicVolume(-5),
+        "[Shift]++": () => adjustMicVolume(5),
+      },
+      { allowRepeat: true },
+    );
+
+    return () => {
+      unbindHelp();
+      unbindActions();
+      unbindVolume();
+    };
+  });
+
   onCleanup(stopProgressPolling);
 
   createEffect(customCss, (css) => {
@@ -109,6 +169,7 @@ export default function App() {
       fallback={<OnboardingScreen onComplete={onboard} />}
     >
       <main class="flex h-screen w-screen overflow-hidden">
+        <KeybindingsOverlay />
         <nav class="flex flex-col gap-2 p-4 w-18 bg-mantle">
           <For each={Object.values(UITabKind)}>
             {(tabValue) => {

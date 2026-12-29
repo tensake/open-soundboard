@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onSettled } from "solid-js";
+import { createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 import { createRequest } from "../../../../lib/request";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -17,12 +17,24 @@ import {
   soundsConfig,
   addTab,
   removeTab,
+  refetchTabs,
   editTab,
   unwrap,
   ALLOWED_AUDIO_EXT,
+  SORT_ORDER,
+  SortOrder,
+  sounds,
+  handleStop,
+  nextPlaylistMode,
+  cycleIndex,
+  createListNav,
+  registerKeybindings,
+  dashboardFocus,
+  setDashboardFocus,
+  setHotkeyCaptureActive,
+  setTabRenameRequest,
 } from "../../../../lib";
 import { commands, HotKeyEntry, SoundConfig } from "../../../../bindings";
-import { SortOrder } from "../../../../lib";
 
 export function useDashboard() {
   const [searchQuery, setSearchQuery] = createSignal<string | null>(null);
@@ -31,8 +43,13 @@ export function useDashboard() {
   const [isDraggingOver, setIsDraggingOver] = createSignal(false);
   const [soundsHistory, { refetch: refetchSoundsHistory }] = createRequest(commands.getSoundsHistory);
   let listEl: HTMLDivElement | undefined;
+  let searchInputEl: HTMLInputElement | undefined;
+  let lastMouse = { x: -1, y: -1 };
   const setListEl = (el: HTMLDivElement) => {
     listEl = el;
+  };
+  const setSearchInputEl = (el: HTMLInputElement) => {
+    searchInputEl = el;
   };
 
   const isOverList = (pos: PhysicalPosition) => {
@@ -180,6 +197,124 @@ export function useDashboard() {
   const soundInHistory = (path: string) =>
     unwrap(soundsHistory())?.includes(path) ?? false;
 
+  const soundNav = createListNav(sortedSounds, (s) => s.path);
+
+  const selectSoundOnMouseMove = (path: string, e: MouseEvent) => {
+    if (e.clientX === lastMouse.x && e.clientY === lastMouse.y) return;
+    lastMouse = { x: e.clientX, y: e.clientY };
+    soundNav.selectByKey(path);
+  };
+
+  createEffect(capturingFor, (path) => {
+    setHotkeyCaptureActive(path !== null);
+  });
+  onCleanup(() => {
+    setHotkeyCaptureActive(false);
+    setDashboardFocus("sounds");
+  });
+
+  const jumpToTab = (idx: number) => {
+    const all = tabs();
+    if (!all || idx < 0 || idx >= all.length) return;
+    setCurrentTab(all[idx]);
+    setSearchQuery(null);
+    soundNav.selectByKey(null);
+  };
+
+  const cycleTab = (delta: number) => {
+    const all = tabs();
+    if (!all?.length) return;
+    const idx = all.findIndex(([t]) => t.id === currentTab()?.[0].id);
+    jumpToTab(cycleIndex(idx === -1 ? 0 : idx, delta, all.length));
+  };
+
+  const handleCloseCurrentTab = async () => {
+    const tab = currentTab()?.[0];
+    if (!tab || tab.kind === "favourite") return;
+    await removeTab(tab.id);
+    await refetchTabs();
+    setCurrentTab(null);
+    setSearchQuery(null);
+    soundNav.selectByKey(null);
+  };
+
+  const handleToggleHotkey = async (path: string) => {
+    const existing = findHotkeyForSound(path);
+    if (existing) {
+      await unregisterHotkey(existing.id);
+      refetchHotkeys();
+    } else {
+      setCapturingFor(path);
+    }
+  };
+
+  // Hotkeys
+  onSettled(() => {
+    const inSounds = () => dashboardFocus() === "sounds";
+    const withSelected = (fn: (path: string) => void | Promise<void>) => () => {
+      const path = soundNav.selectedKey();
+      if (path) void fn(path);
+    };
+
+    const tabJumps: Record<string, () => void> = {};
+    for (let i = 1; i <= 9; i++) tabJumps[`t ${i}`] = () => jumpToTab(i - 1);
+
+    const unbindNav = registerKeybindings(
+      {
+        j: () => soundNav.move(1),
+        k: () => soundNav.move(-1),
+        ArrowDown: (e) => { e.preventDefault(); soundNav.move(1); },
+        ArrowUp: (e) => { e.preventDefault(); soundNav.move(-1); },
+        "g g": () => soundNav.selectIndex(0),
+        "Shift+G": () => soundNav.selectIndex(-1),
+      },
+      { enabled: inSounds, allowRepeat: true },
+    );
+
+    const unbindActions = registerKeybindings(
+      {
+        h: () => cycleTab(-1),
+        l: () => cycleTab(1),
+        "/": (e) => { e.preventDefault(); searchInputEl?.focus(); },
+        Enter: withSelected((p) => handlePlay(p)),
+        s: withSelected((p) => {
+          const entry = sounds.find((x) => x.path === p);
+          if (entry) handleStop(entry);
+        }),
+        f: withSelected((p) => handleToggleTag(p, "favourite")),
+        p: withSelected((p) => handleTogglePin(p)),
+        b: withSelected((p) => handleToggleHotkey(p)),
+        x: withSelected((p) => handleRemoveFromTab(p)),
+        r: () => nextPlaylistMode(),
+        o: () =>
+          setSortOrder((cur) =>
+            SORT_ORDER[cycleIndex(SORT_ORDER.indexOf(cur), 1, SORT_ORDER.length)] as SortOrder,
+          ),
+        ...tabJumps,
+        "t a": () => void handleAddUserTab(),
+        "t d": () => void handleAddTab(),
+        "t e": () => setTabRenameRequest((n) => n + 1),
+        "t x": () => void handleCloseCurrentTab(),
+        Escape: () => soundNav.selectByKey(null),
+      },
+      { enabled: inSounds },
+    );
+
+    const unbindFocus = registerKeybindings({
+      Tab: (e) => {
+        if (!sounds.length && dashboardFocus() === "sounds") return;
+        e.preventDefault();
+        setDashboardFocus((f) => (f === "sounds" ? "playing" : "sounds"));
+      },
+    });
+
+    return () => {
+      unbindNav();
+      unbindActions();
+      unbindFocus();
+    };
+  });
+
   const handleAddTab = async () => {
     const selected = await open({ directory: true, multiple: false });
     if (!selected) return;
@@ -269,6 +404,9 @@ export function useDashboard() {
     capturingFor, setCapturingFor,
     isDraggingOver,
     setListEl,
+    setSearchInputEl,
+    soundNav,
+    selectSoundOnMouseMove,
     soundsConfig,
     filteredSounds,
     sortedSounds,
