@@ -8,3 +8,4 @@ export * from "./constants";
 export * from "./updater";
 export * from "./forwarding";
 export * from "./notifications";
+export * from "./keybindings";

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import { Pause, Play, Square, Repeat, Shuffle } from "@lucide/solid";
 import { TransitionGroup } from "../transition";
 import {
@@ -9,10 +9,19 @@ import {
   nextSoundPlaylistMode,
   formatTime,
   type SoundEntry,
+  clamp,
+  createListNav,
+  dashboardFocus,
+  setDashboardFocus,
+  registerKeybindings,
 } from "../../../lib";
 import ProgressSlider from "../progressSlider";
 
-function SoundRow(props: { path: string }) {
+function SoundRow(props: {
+  path: string;
+  selected: boolean;
+  ref?: (el: HTMLDivElement) => void;
+}) {
   const entry = createMemo<SoundEntry>((previous) => sounds.find((sound) => sound.path === props.path) ?? previous!);
 
   const [seeking, setSeeking] = createSignal(false);
@@ -25,7 +34,14 @@ function SoundRow(props: { path: string }) {
       : `Sound ${entry().ids[0]}`;
 
   return (
-    <div class="flex items-center gap-3 px-4 py-2 border-b border-surface-0 last:border-b-0">
+    <div
+      ref={props.ref}
+      class={`flex items-center gap-3 px-4 py-2 border-b border-surface-0 last:border-b-0 border-l-2 transition-colors ${
+        props.selected
+          ? "bg-surface-0 text-primary-400 border-l-primary-400"
+          : "border-l-transparent"
+      }`}
+    >
       <span class="text-sm truncate w-56 shrink-0 flex items-center gap-1.5">
         {/* Name */}
         <span class="truncate">
@@ -101,12 +117,82 @@ function SoundRow(props: { path: string }) {
 
 export default function SoundsList() {
   const reversedPaths = () => [...sounds].map((s) => s.path).reverse();
+  const nav = createListNav(reversedPaths, (p) => p);
+  const selectedEntry = () => {
+    const path = nav.selectedKey();
+    return path == null ? undefined : sounds.find((s) => s.path === path);
+  };
+
+  createEffect(
+    () => [dashboardFocus(), reversedPaths().length] as const,
+    ([focus, len]) => {
+      if (focus !== "playing") {
+        nav.selectByKey(null);
+      } else if (len === 0) {
+        setDashboardFocus("sounds");
+      } else if (!nav.selected()) {
+        nav.selectIndex(0);
+      }
+    },
+  );
+
+  onSettled(() => {
+    const inPlaying = () => dashboardFocus() === "playing";
+    const seek = (delta: number) => {
+      const entry = selectedEntry();
+      if (entry) handleSeekCommit(entry, clamp(entry.current + delta, 0, entry.total));
+    };
+
+    const unbindNav = registerKeybindings(
+      {
+        j: () => nav.move(1),
+        k: () => nav.move(-1),
+        ArrowDown: (e) => { e.preventDefault(); nav.move(1); },
+        ArrowUp: (e) => { e.preventDefault(); nav.move(-1); },
+        h: () => seek(-5),
+        l: () => seek(5),
+      },
+      { enabled: inPlaying, allowRepeat: true },
+    );
+
+    const unbindActions = registerKeybindings(
+      {
+        Enter: () => { const e = selectedEntry(); if (e) handlePauseResume(e); },
+        Space: (ev) => {
+          ev.preventDefault();
+          const e = selectedEntry();
+          if (e) handlePauseResume(e);
+        },
+        s: () => { const e = selectedEntry(); if (e) handleStop(e); },
+        r: () => { const e = selectedEntry(); if (e) nextSoundPlaylistMode(e.path); },
+        Escape: () => setDashboardFocus("sounds"),
+      },
+      { enabled: inPlaying },
+    );
+
+    return () => {
+      unbindNav();
+      unbindActions();
+    };
+  });
 
   return (
-    <div class="max-h-[40vh] overflow-y-auto border-t border-surface-0 bg-mantle">
+    <div
+      class={`max-h-[40vh] overflow-y-auto border-t bg-mantle transition-colors ${
+        dashboardFocus() === "playing"
+          ? "border-primary-400 ring-1 ring-inset ring-primary-400"
+          : "border-surface-0"
+      }`}
+    >
       <TransitionGroup name="slide-down" exit="slide-up" appear>
         <For each={reversedPaths()} fallback={null}>
-          {(path) => <SoundRow path={path} />}
+          {(path) => (
+            <SoundRow
+              path={path}
+              selected={dashboardFocus() === "playing" && nav.selectedKey() === path}
+              ref={nav.setRef(path)}
+            />
+          )}
         </For>
       </TransitionGroup>
     </div>

@@ -29,6 +29,7 @@ interface TabBarProps {
   onAddUserTab: () => void;
   onAddSounds: () => void;
   onPlay: (path: string) => void;
+  searchInputRef?: (el: HTMLInputElement) => void;
 }
 
 export default function TabBar(props: TabBarProps) {
@@ -47,6 +48,7 @@ export default function TabBar(props: TabBarProps) {
       <div class="bg-mantle px-2 py-1.5 shrink-0 flex items-center gap-2 border-t border-surface-0 border-l border-b rounded-t-md pr-2">
         {/* Search query */}
         <Input
+          ref={props.searchInputRef}
           class="bg-base!"
           placeholder="Start typing here to search..."
           value={props.searchQuery() ?? ""}
@@ -55,6 +57,10 @@ export default function TabBar(props: TabBarProps) {
             if (e.key === "Enter" && props.searchQuery() !== null) {
               const first = props.filteredSounds()[0]?.path;
               if (first) props.onPlay(first);
+            } else if (e.key === "Escape") {
+              e.stopPropagation();
+              props.setSearchQuery(null);
+              e.currentTarget.blur();
             }
           }}
         />

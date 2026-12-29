@@ -18,10 +18,13 @@ interface SoundItemProps {
   currentTab: Tab | null ;
   isPlaying: boolean;
   isRecent: boolean;
+  selected: boolean;
   sound: SoundFile;
   odd: boolean;
   registered: HotKeyEntry | undefined;
   soundConfig: SoundConfig | null;
+  ref?: (el: HTMLDivElement) => void;
+  onSelect: (e: MouseEvent) => void;
   onPlay: () => void;
   onStartCapture: () => void;
   onUnregister: (e: MouseEvent) => void | Promise<void>;
@@ -42,14 +45,24 @@ export default function SoundItem(props: SoundItemProps) {
   );
 
   const Idle = () => (
-    <Play class="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+    <Play
+      class={`w-3 h-3 shrink-0 transition-opacity ${
+        props.selected ? "opacity-100" : "opacity-0"
+      }`}
+    />
   );
 
   return (
     <div
+      ref={props.ref}
       class={`group flex items-center gap-2 px-3 py-1 cursor-pointer transition-colors border-l border-surface-0 ${
-        props.odd ? "bg-(--background-color)" : "bg-mantle"
-      } hover:bg-surface-0 hover:text-primary-400`}
+        props.selected
+          ? "bg-surface-0 text-primary-400"
+          : props.odd
+            ? "bg-(--background-color)"
+            : "bg-mantle"
+      }`}
+      onMouseMove={props.onSelect}
       onClick={props.onPlay}
     >
       {/* Name */}
