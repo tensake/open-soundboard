@@ -82,7 +82,8 @@ pub fn forward_app(
     #[cfg(target_os = "windows")]
     {
         std::thread::spawn(move || {
-            if let Err(e) = windows::forwarding_loop(id, cable_rate, cable_channels, prod, state_fwd)
+            if let Err(e) =
+                windows::forwarding_loop(id, cable_rate, cable_channels, prod, state_fwd)
             {
                 log::error!("Error while forwarding app audio: {e}");
             }

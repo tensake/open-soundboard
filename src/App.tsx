@@ -44,7 +44,7 @@ import Audio from "./components/layout/tabs/audio";
 import Settings from "./components/layout/tabs/settings";
 import SoundsList from "./components/ui/sounds/soundsList";
 import OnboardingScreen from "./components/layout/onboardingScreen";
-import KeybindingsOverlay from "./components/layout/keybindingsOverlay";
+import KeybindingsOverlay from "./components/overlays/keybindingsOverlay";
 import { Transition } from "./components/ui/transition";
 import "./App.css";
 import { commands, HotKeyEntry } from "./bindings";

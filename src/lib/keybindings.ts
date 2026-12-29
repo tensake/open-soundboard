@@ -20,6 +20,7 @@ export interface KeybindingMeta {
 
 export const [helpOpen, setHelpOpen] = createSignal(false);
 export const [hotkeyCaptureActive, setHotkeyCaptureActive] = createSignal(false);
+export const [ytdlpOverlayOpen, setYtdlpOverlayOpen] = createSignal(false);
 export const [dashboardFocus, setDashboardFocus] = createSignal<"sounds" | "playing">("sounds");
 export const [tabRenameRequest, setTabRenameRequest] = createSignal(0);
 
@@ -63,6 +64,7 @@ export function registerKeybindings(
     if (event.isComposing) return true;
     if (!options?.allowRepeat && event.repeat) return true;
     if (hotkeyCaptureActive()) return true;
+    if (ytdlpOverlayOpen()) return true;
     if (isEditableTarget(event.target)) return true;
     if (helpOpen() && !options?.allowWhenHelpOpen) return true;
     if (options?.enabled && !options.enabled()) return true;

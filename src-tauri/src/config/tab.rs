@@ -8,9 +8,32 @@ use rayon::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ALLOWED_FILE_EXT: [&str; 8] = [
-    "mp3", "wav", "flac", "vorbis", "ogg", "isomp4", "aac", "pcm",
+pub const ALLOWED_FILE_EXT: [&str; 9] = [
+    "mp3", "m4a", "wav", "flac", "vorbis", "ogg", "isomp4", "aac", "pcm",
 ];
+
+/// Returns `dest_dir/file_name`, appending ` (1)`, ` (2)`, ... before the extension if taken.
+pub fn unique_dest_path(dest_dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf {
+    let mut dest = dest_dir.join(file_name);
+    if !dest.exists() {
+        return dest;
+    }
+
+    let path = Path::new(file_name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sound");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let mut n = 1;
+    while dest.exists() {
+        let name = if ext.is_empty() {
+            format!("{stem} ({n})")
+        } else {
+            format!("{stem} ({n}).{ext}")
+        };
+        dest = dest_dir.join(name);
+        n += 1;
+    }
+    dest
+}
 
 /// Copy valid audio files into passed `dest_dir`.
 pub fn copy_sounds_to_dir(dest_dir: &Path, paths: &[String]) -> Result<Vec<String>, String> {
@@ -41,16 +64,7 @@ pub fn copy_sounds_to_dir(dest_dir: &Path, paths: &[String]) -> Result<Vec<Strin
         let Some(file_name) = src.file_name() else {
             continue;
         };
-        let mut dest = dest_dir.join(file_name);
-        if dest.exists() {
-            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("sound");
-            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
-            let mut n = 1;
-            while dest.exists() {
-                dest = dest_dir.join(format!("{stem} ({n}).{ext}"));
-                n += 1;
-            }
-        }
+        let dest = unique_dest_path(dest_dir, file_name);
 
         // Copy the file and mark as added
         fs::copy(&src, &dest).map_err(|e| e.to_string())?;

@@ -542,3 +542,86 @@ pub fn clear_all_cache(state: State<AppState>) -> Result<(), String> {
 pub fn get_sounds_history(state: State<AppState>) -> Result<Vec<String>, String> {
     state.cache.get_sounds_history().map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_url(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<types::UrlProbeResult, String> {
+    let ytdlp = state.ytdlp.clone();
+    tauri::async_runtime::spawn_blocking(move || ytdlp.probe_url(&url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn download_from_url(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+    items: Vec<types::UrlDownloadItem>,
+) -> Result<Vec<String>, String> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let (tab_kind, dest_dir) = {
+        let cfg = state.cfg.lock();
+        let tab = cfg.get_tab(tab_id.clone()).ok_or("Tab not found")?;
+        let dir = match tab.kind {
+            types::TabKind::Directory => {
+                std::path::PathBuf::from(tab.path.ok_or("Directory tab has no path")?)
+            }
+            types::TabKind::User | types::TabKind::Favourite => state.ytdlp.downloads_dir(),
+        };
+        (tab.kind, dir)
+    };
+
+    let ytdlp = state.ytdlp.clone();
+    let app_for_dl = app.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        ytdlp.download_items(&app_for_dl, &dest_dir, &items)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    // Register downloaded paths on User or Favourite tabs
+    if !saved.is_empty() {
+        let mut cfg = state.cfg.lock();
+        match tab_kind {
+            types::TabKind::User => {
+                if let Some(mut tab) = cfg.get_tab(tab_id) {
+                    for path in &saved {
+                        if !tab.sounds.contains(path) {
+                            tab.sounds.push(path.clone());
+                        }
+                    }
+                    cfg.edit_tab(tab);
+                }
+            }
+            types::TabKind::Favourite => {
+                for path in &saved {
+                    let mut sound_cfg = cfg.get_sound_config(path).unwrap_or(types::SoundConfig {
+                        tags: Vec::new(),
+                        pins: Vec::new(),
+                    });
+                    if !sound_cfg.tags.iter().any(|t| t == "favourite") {
+                        sound_cfg.tags.push("favourite".to_string());
+                    }
+                    let _ = cfg.set_sound_config(path, sound_cfg);
+                }
+            }
+            types::TabKind::Directory => {}
+        }
+    }
+
+    Ok(saved)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_downloads_dir(state: State<AppState>) -> String {
+    state.ytdlp.downloads_dir().to_string_lossy().into_owned()
+}

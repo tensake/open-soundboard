@@ -22,7 +22,7 @@ import {
 } from "../../../lib";
 import { HotKeyEntry, commands } from "../../../bindings";
 import { For, createEffect, createSignal, onCleanup, onSettled, Switch, Match } from "solid-js";
-import HotkeyOverlay from "../hotkeyOverlay";
+import HotkeyOverlay from "../../overlays/hotkeyOverlay";
 import HotKeyItem from "../../ui/hotkeys/hotkeyItem";
 import SettingSlider from "../../ui/settings/settingSlider";
 import SettingToggle from "../../ui/settings/settingToggle";

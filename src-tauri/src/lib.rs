@@ -17,6 +17,7 @@ mod cache;
 mod cmd;
 mod config;
 mod types;
+mod ytdlp;
 
 struct AppState {
     playing_sounds: Arc<Mutex<HashMap<u32, audio::PlaybackHandle>>>,
@@ -26,6 +27,7 @@ struct AppState {
     cfg: Mutex<config::Config>,
     hotkey_tx: mpsc::Sender<config::hotkey::HotKeyCmd>,
     cache: cache::CacheDb,
+    ytdlp: Arc<ytdlp::YtDlpManager>,
 
     mic_handle: Mutex<Option<audio::mic::MicrophoneHandle>>,
     mic_pitch: AtomicU32,
@@ -178,10 +180,15 @@ pub fn run() {
             // Cache
             cmd::clear_all_cache,
             cmd::get_sounds_history,
+            // yt-dlp
+            cmd::probe_url,
+            cmd::download_from_url,
+            cmd::get_downloads_dir,
         ])
         .events(tauri_specta::collect_events![
             types::AlertEvent,
-            types::AlertDismissEvent
+            types::AlertDismissEvent,
+            types::YtdlpProgressEvent
         ]);
 
     #[cfg(debug_assertions)]
@@ -274,6 +281,10 @@ pub fn run() {
             log::info!("Loading cache from {}", local_dir.display());
             let cache = cache::CacheDb::open(&local_dir).expect("Failed to open cache");
 
+            // Initialize yt-dlp manager
+            let ytdlp = Arc::new(ytdlp::YtDlpManager::new(&local_dir));
+            ytdlp.start_init(app.handle().clone());
+
             // Spawn thread for processing hotkey commands
             log::info!("Starting listening to hotkeys...");
             let (hotkey_tx, hotkey_rx) = mpsc::channel::<config::hotkey::HotKeyCmd>();
@@ -295,6 +306,7 @@ pub fn run() {
                 cfg: Mutex::new(cfg),
                 hotkey_tx,
                 cache,
+                ytdlp,
 
                 mic_handle: Mutex::new(None),
                 mic_pitch: AtomicU32::new(0.0f32.to_bits()),

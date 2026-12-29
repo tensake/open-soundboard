@@ -267,22 +267,18 @@ fn capture_audio_thread(
                         }
 
                         // Connect the stream to the node for capturing
-                        let (stream, listener) = match connect_stream(
-                            &core,
-                            global.id,
-                            &pod_bytes,
-                            node_tx.clone(),
-                        ) {
-                            Ok(pair) => pair,
-                            Err(e) => {
-                                log::warn!(
-                                    "Failed to connect PipeWire stream to node {}: {e}",
-                                    global.id
-                                );
-                                nodes.borrow_mut().remove(&global.id);
-                                return;
-                            }
-                        };
+                        let (stream, listener) =
+                            match connect_stream(&core, global.id, &pod_bytes, node_tx.clone()) {
+                                Ok(pair) => pair,
+                                Err(e) => {
+                                    log::warn!(
+                                        "Failed to connect PipeWire stream to node {}: {e}",
+                                        global.id
+                                    );
+                                    nodes.borrow_mut().remove(&global.id);
+                                    return;
+                                }
+                            };
 
                         // Keep the stream and listener alive while the node exists
                         streams

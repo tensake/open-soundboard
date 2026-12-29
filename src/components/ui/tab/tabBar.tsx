@@ -29,6 +29,7 @@ interface TabBarProps {
   onAddUserTab: () => void;
   onAddSounds: () => void;
   onPlay: (path: string) => void;
+  onOpenUrl: (url: string) => void;
   searchInputRef?: (el: HTMLInputElement) => void;
 }
 
@@ -50,13 +51,18 @@ export default function TabBar(props: TabBarProps) {
         <Input
           ref={props.searchInputRef}
           class="bg-base!"
-          placeholder="Start typing here to search..."
+          placeholder="Start typing here to search or enter an URL to download..."
           value={props.searchQuery() ?? ""}
           onInput={(e) => props.setSearchQuery(e.currentTarget.value || null)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && props.searchQuery() !== null) {
-              const first = props.filteredSounds()[0]?.path;
-              if (first) props.onPlay(first);
+              const query = props.searchQuery()!.trim();
+              if (/^https?:\/\/\S+$/i.test(query)) {
+                props.onOpenUrl(query);
+              } else {
+                const first = props.filteredSounds()[0]?.path;
+                if (first) props.onPlay(first);
+              }
             } else if (e.key === "Escape") {
               e.stopPropagation();
               props.setSearchQuery(null);
