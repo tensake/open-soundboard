@@ -28,6 +28,7 @@ export default function Dashboard() {
     setSearchInputEl,
     soundNav,
     selectSoundOnMouseMove,
+    clearMouseSoundSelection,
     filteredSounds,
     sortedSounds,
     soundInHistory,
@@ -81,7 +82,10 @@ export default function Dashboard() {
           </div>
         </Show>
 
-        <div class="flex-1 overflow-y-auto bg-base">
+        <div
+          class="flex-1 overflow-y-auto bg-base"
+          onMouseLeave={clearMouseSoundSelection}
+        >
           <Show
             when={currentTab()}
             fallback={

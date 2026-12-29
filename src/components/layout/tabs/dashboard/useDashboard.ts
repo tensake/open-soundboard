@@ -45,6 +45,7 @@ export function useDashboard() {
   let listEl: HTMLDivElement | undefined;
   let searchInputEl: HTMLInputElement | undefined;
   let lastMouse = { x: -1, y: -1 };
+  let selectedByMouse = false;
   const setListEl = (el: HTMLDivElement) => {
     listEl = el;
   };
@@ -202,7 +203,14 @@ export function useDashboard() {
   const selectSoundOnMouseMove = (path: string, e: MouseEvent) => {
     if (e.clientX === lastMouse.x && e.clientY === lastMouse.y) return;
     lastMouse = { x: e.clientX, y: e.clientY };
+    selectedByMouse = true;
     soundNav.selectByKey(path);
+  };
+
+  const clearMouseSoundSelection = () => {
+    if (!selectedByMouse) return;
+    selectedByMouse = false;
+    soundNav.selectByKey(null);
   };
 
   createEffect(capturingFor, (path) => {
@@ -261,12 +269,12 @@ export function useDashboard() {
 
     const unbindNav = registerKeybindings(
       {
-        j: () => soundNav.move(1),
-        k: () => soundNav.move(-1),
-        ArrowDown: (e) => { e.preventDefault(); soundNav.move(1); },
-        ArrowUp: (e) => { e.preventDefault(); soundNav.move(-1); },
-        "g g": () => soundNav.selectIndex(0),
-        "Shift+G": () => soundNav.selectIndex(-1),
+        j: () => { selectedByMouse = false; soundNav.move(1); },
+        k: () => { selectedByMouse = false; soundNav.move(-1); },
+        ArrowDown: (e) => { e.preventDefault(); selectedByMouse = false; soundNav.move(1); },
+        ArrowUp: (e) => { e.preventDefault(); selectedByMouse = false; soundNav.move(-1); },
+        "g g": () => { selectedByMouse = false; soundNav.selectIndex(0); },
+        "Shift+G": () => { selectedByMouse = false; soundNav.selectIndex(-1); },
       },
       { enabled: inSounds, allowRepeat: true },
     );
@@ -407,6 +415,7 @@ export function useDashboard() {
     setSearchInputEl,
     soundNav,
     selectSoundOnMouseMove,
+    clearMouseSoundSelection,
     soundsConfig,
     filteredSounds,
     sortedSounds,
