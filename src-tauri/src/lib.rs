@@ -62,10 +62,7 @@ fn is_tiling_wm() -> bool {
     }
 
     // Fallback for hyprland
-    if std::env::var("HYPRLAND_INSTANCE_SIGNATURE").is_ok() {
-        return true;
-    }
-    false
+    std::env::var("HYPRLAND_INSTANCE_SIGNATURE").is_ok()
 }
 
 fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -238,7 +235,7 @@ pub fn run() {
                 v = env!("CARGO_PKG_VERSION"),
                 args = std::env::args()
             );
-            specta_builder.mount_events(app);
+            specta_builder.mount_events(app)?;
             // Initialize state
             let playing_sounds = Arc::new(Mutex::new(HashMap::<u32, audio::PlaybackHandle>::new()));
             let forwarding_handles = Arc::new(Mutex::new(HashMap::<

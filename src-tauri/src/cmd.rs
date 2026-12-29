@@ -15,7 +15,6 @@ use crate::config;
 use crate::types;
 
 #[tauri::command]
-#[specta::specta]
 pub fn play_sound(
     path: String,
     volume: Option<f32>,
@@ -99,7 +98,6 @@ pub fn play_sound(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn pause_sound(id: u32, state: State<AppState>) {
     if let Some(h) = state.playing_sounds.lock().get(&id) {
         h.pause();
@@ -107,7 +105,6 @@ pub fn pause_sound(id: u32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn resume_sound(id: u32, state: State<AppState>) {
     if let Some(h) = state.playing_sounds.lock().get(&id) {
         h.resume();
@@ -115,7 +112,6 @@ pub fn resume_sound(id: u32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn stop_sound(id: u32, state: State<AppState>) {
     if let Some(h) = state.playing_sounds.lock().get(&id) {
         h.stop();
@@ -123,7 +119,6 @@ pub fn stop_sound(id: u32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn seek_sound(id: u32, secs: f32, state: State<AppState>) {
     if let Some(h) = state.playing_sounds.lock().get(&id) {
         h.seek(secs);
@@ -131,7 +126,6 @@ pub fn seek_sound(id: u32, secs: f32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_general_volume(volume: f32, state: State<AppState>) {
     let clamped = volume.clamp(0.0, 1.0);
     for h in state.playing_sounds.lock().values() {
@@ -141,7 +135,6 @@ pub fn set_general_volume(volume: f32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_volume(id: u32, volume: f32, state: State<AppState>) {
     if let Some(h) = state.playing_sounds.lock().get(&id) {
         h.set_volume(volume);
@@ -149,7 +142,6 @@ pub fn set_volume(id: u32, volume: f32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_playback_speed(id: u32, speed: f32, state: State<AppState>) {
     if let Some(h) = state.playing_sounds.lock().get(&id) {
         h.set_speed(speed);
@@ -157,7 +149,6 @@ pub fn set_playback_speed(id: u32, speed: f32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn stop_all_sounds(state: State<AppState>) {
     for (_, h) in state.playing_sounds.lock().drain() {
         h.stop();
@@ -165,7 +156,6 @@ pub fn stop_all_sounds(state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_progress(id: u32, state: tauri::State<AppState>) -> Option<types::Progress> {
     let sounds = state.playing_sounds.lock();
     let h = sounds.get(&id)?;
@@ -176,19 +166,16 @@ pub fn get_progress(id: u32, state: tauri::State<AppState>) -> Option<types::Pro
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_active_sounds(state: State<AppState>) -> Vec<u32> {
     state.playing_sounds.lock().keys().copied().collect()
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_audio_apps() -> Result<Vec<types::AudioApp>, String> {
     audio::forwarding::get_audio_apps().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn forward_app(pid: u32, state: tauri::State<AppState>) -> Result<u32, String> {
     log::debug!("Starting forwarder for app: {pid}");
     let cable = state
@@ -207,7 +194,6 @@ pub fn forward_app(pid: u32, state: tauri::State<AppState>) -> Result<u32, Strin
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn stop_forward(id: u32, state: tauri::State<AppState>) -> Result<(), String> {
     log::debug!("Stopping forwarder with id: {id}");
     if let Some(handle) = state.forwarding_handles.lock().remove(&id) {
@@ -217,7 +203,6 @@ pub fn stop_forward(id: u32, state: tauri::State<AppState>) -> Result<(), String
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_forward_volume(
     id: u32,
     volume: f32,
@@ -230,7 +215,6 @@ pub fn set_forward_volume(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_mic_volume(volume: f32, state: tauri::State<AppState>) {
     let clamped = volume.clamp(0.0, 3.0);
     if let Some(h) = state.mic_handle.lock().as_ref() {
@@ -240,13 +224,11 @@ pub fn set_mic_volume(volume: f32, state: tauri::State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_mic_pitch(state: tauri::State<AppState>) -> f32 {
     f32::from_bits(state.mic_pitch.load(Ordering::Relaxed))
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_mic_pitch(semitones: f32, state: State<AppState>) {
     let clamped = semitones.clamp(-12.0, 12.0);
     state.mic_pitch.store(clamped.to_bits(), Ordering::Relaxed);
@@ -256,7 +238,6 @@ pub fn set_mic_pitch(semitones: f32, state: State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn stop_mic(state: tauri::State<AppState>) {
     if let Some(h) = state.mic_handle.lock().as_ref() {
         h.stop()
@@ -264,7 +245,6 @@ pub fn stop_mic(state: tauri::State<AppState>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_tabs(state: tauri::State<AppState>) -> Vec<(types::Tab, Vec<types::SoundFile>)> {
     let cache = &state.cache;
     let cfg = state.cfg.lock();
@@ -275,7 +255,6 @@ pub fn get_tabs(state: tauri::State<AppState>) -> Vec<(types::Tab, Vec<types::So
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_tab(
     state: tauri::State<AppState>,
     id: String,
@@ -287,7 +266,6 @@ pub fn get_tab(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn add_tab(
     state: tauri::State<AppState>,
     name: String,
@@ -299,27 +277,23 @@ pub fn add_tab(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn edit_tab(state: tauri::State<AppState>, tab: types::Tab) {
     state.cfg.lock().edit_tab(tab);
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn remove_tab(state: tauri::State<AppState>, id: String) {
     log::debug!("Removing tab: {id}");
     state.cfg.lock().remove_tab(id);
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn move_tab(state: tauri::State<AppState>, id: String, idx: u32) {
     log::debug!("Moving tab: {id} to index: {idx}");
     state.cfg.lock().move_tab(id, idx as usize);
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn copy_sounds_to_tab(
     state: tauri::State<AppState>,
     tab_id: String,
@@ -339,26 +313,22 @@ pub fn copy_sounds_to_tab(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_hotkeys(state: State<AppState>) -> Vec<types::HotKeyEntry> {
     state.cfg.lock().get_hotkeys()
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_custom_css(state: State<AppState>) -> Result<String, String> {
     state.cfg.lock().get_custom_css()
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn save_custom_css(state: State<AppState>, css: String) -> Result<(), String> {
     log::debug!("Saving custom CSS...");
     state.cfg.lock().save_custom_css(&css)
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn install_noctalia_template(app: tauri::AppHandle) -> Result<String, String> {
     let path = app
         .path()
@@ -371,7 +341,6 @@ pub fn install_noctalia_template(app: tauri::AppHandle) -> Result<String, String
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn register_hotkey(
     hk: types::HotKeyEntry,
     state: State<'_, AppState>,
@@ -398,7 +367,6 @@ pub async fn register_hotkey(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn update_hotkey(
     hk: types::HotKeyEntry,
     state: State<'_, AppState>,
@@ -410,7 +378,6 @@ pub async fn update_hotkey(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn unregister_hotkey(id: String, state: State<'_, AppState>) -> Result<(), String> {
     log::debug!("Unregistering hotkey: {id}");
     // Send unregister command
@@ -428,39 +395,33 @@ pub async fn unregister_hotkey(id: String, state: State<'_, AppState>) -> Result
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn mark_as_ready(state: State<AppState>) -> Result<(), String> {
     *state.frontend_ready.lock() = true;
     Ok(())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_volume(state: State<AppState>) -> f32 {
     state.cfg.lock().volume
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_mic_volume(state: State<AppState>) -> f32 {
     state.cfg.lock().mic_volume
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn onboard(state: State<AppState>) -> Result<(), String> {
     state.cfg.lock().onboarded = true;
     Ok(())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn is_onboarded(state: State<AppState>) -> bool {
     state.cfg.lock().onboarded
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn is_noctalia_installed(app: tauri::AppHandle) -> bool {
     if !cfg!(target_os = "linux") {
         return false;
@@ -473,13 +434,11 @@ pub fn is_noctalia_installed(app: tauri::AppHandle) -> bool {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_normalize(state: State<AppState>) -> bool {
     state.cfg.lock().normalize
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_normalize(state: State<AppState>, normalize: bool) -> Result<(), String> {
     log::debug!("Setting normalization to {normalize}");
     state.cfg.lock().normalize = normalize;
@@ -492,7 +451,6 @@ pub fn set_normalize(state: State<AppState>, normalize: bool) -> Result<(), Stri
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     log::info!("Setting autostart to {enabled}");
     if enabled {
@@ -503,19 +461,16 @@ pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String>
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_sound_config(state: State<AppState>, key: String) -> Option<types::SoundConfig> {
     state.cfg.lock().get_sound_config(&key)
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn set_sound_config(
     state: State<AppState>,
     key: String,
@@ -525,26 +480,22 @@ pub fn set_sound_config(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_sounds_config(state: State<AppState>) -> HashMap<String, types::SoundConfig> {
     state.cfg.lock().get_sounds_config().clone()
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn clear_all_cache(state: State<AppState>) -> Result<(), String> {
     log::info!("Clearing all cache...");
     state.cache.clear_all_cache().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_sounds_history(state: State<AppState>) -> Result<Vec<String>, String> {
     state.cache.get_sounds_history().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn probe_url(
     state: State<'_, AppState>,
     url: String,
@@ -556,7 +507,6 @@ pub async fn probe_url(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn download_from_url(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -621,7 +571,6 @@ pub async fn download_from_url(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn get_downloads_dir(state: State<AppState>) -> String {
     state.ytdlp.downloads_dir().to_string_lossy().into_owned()
 }
