@@ -139,6 +139,7 @@ pub fn forwarding_loop(
     // Create instance of client for getting audio data from the target process and its children
     let mut audio_client =
         AudioClient::new_application_loopback_client(resolve_target_pid(pid), true)
+            .join()
             .map_err(|e| format!("Failed to create process loopback client: {e}"))?;
 
     // Configure format for client, autoconverts for cable
