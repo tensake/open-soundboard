@@ -11,6 +11,7 @@ export const [micState, setMicState] = createStore({
   volume: 100,
   muted: false,
   pitch: 0,
+  denoise: false,
 });
 export const [sounds, setSounds] = createStore<SoundEntry[]>([]);
 export const [playlistMode, setPlaylistMode] =
@@ -26,4 +27,6 @@ export async function initConfig() {
   setSoundState((state) => { state.volume = volume; });
   const micVolume = Math.round((await commands.getMicVolume())! * 100);
   setMicState((state) => { state.volume = micVolume; });
+  const micDenoise = await commands.getMicDenoise();
+  setMicState((state) => { state.denoise = micDenoise; });
 }

@@ -16,6 +16,7 @@ mod audio;
 mod cache;
 mod cmd;
 mod config;
+mod dfn3;
 mod types;
 mod ytdlp;
 
@@ -139,6 +140,8 @@ pub fn run() {
             cmd::get_mic_pitch,
             cmd::set_mic_pitch,
             cmd::stop_mic,
+            cmd::get_mic_denoise,
+            cmd::set_mic_denoise,
             // App forwarding
             cmd::get_audio_apps,
             cmd::set_forward_volume,

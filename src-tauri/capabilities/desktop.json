@@ -5,7 +5,6 @@
   "permissions": [
     "global-shortcut:default",
     "updater:default",
-    "autostart:default",
-    "cli:default"
+    "autostart:default"
   ]
 }

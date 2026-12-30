@@ -125,10 +125,13 @@ fn start_mic_forwarding(state: &AppState) {
 
     let input_dev = state.input_device.lock().clone();
     let cable_dev = state.cable_device.lock().clone();
-    let volume = state.cfg.lock().mic_volume;
+    let (volume, denoise) = {
+        let cfg = state.cfg.lock();
+        (cfg.mic_volume, cfg.mic_denoise)
+    };
     let pitch = f32::from_bits(state.mic_pitch.load(Ordering::Relaxed));
     if let (Some(input_dev), Some(cable_dev)) = (input_dev, cable_dev) {
-        match audio::mic::start_forwarding(input_dev, cable_dev, volume, pitch) {
+        match audio::mic::start_forwarding(input_dev, cable_dev, volume, pitch, denoise) {
             Ok(handle) => {
                 log::info!("Mic forwarding restarted with new device");
                 *state.mic_handle.lock() = Some(handle);

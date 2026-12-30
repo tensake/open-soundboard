@@ -21,6 +21,15 @@ impl ChunkResampler {
         max_ratio: f64,
         channels: usize,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_chunk_size(base_ratio, max_ratio, channels, 1024)
+    }
+
+    pub fn with_chunk_size(
+        base_ratio: f64,
+        max_ratio: f64,
+        channels: usize,
+        chunk_size: usize,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let params = SincInterpolationParameters {
             sinc_len: 64,
             f_cutoff: Some(calculate_cutoff::<f32>(64, WindowFunction::Blackman2)),
@@ -32,7 +41,7 @@ impl ChunkResampler {
             base_ratio,
             max_ratio,
             &params,
-            1024,
+            chunk_size.max(16),
             channels,
             FixedAsync::Input,
         )
