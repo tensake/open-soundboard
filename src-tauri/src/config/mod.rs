@@ -28,6 +28,8 @@ pub struct Config {
     pub normalize: bool,
     pub volume: f32,
     pub mic_volume: f32,
+    #[serde(default)]
+    pub mic_denoise: bool,
 
     #[serde(skip)]
     path: PathBuf,
@@ -59,6 +61,7 @@ impl Config {
             normalize: false,
             volume: 1.0,
             mic_volume: 1.0,
+            mic_denoise: false,
             path,
         }
     }

@@ -18,6 +18,18 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [profile.dev]
 incremental = true
 
+[profile.dev.package.dfn3_rs]
+opt-level = 3
+
+[profile.dev.package.realfft]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
+
+[profile.dev.package.rubato]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = false
@@ -39,7 +51,6 @@ serde_json = "1"
 cpal = "0.18"
 rubato = "5.0"
 redb = "5.0.0"
-blake3 = "1.8.5"
 rayon = "1.12.0"
 mp3-duration = "0.1.10"
 ringbuf = "0.6"
@@ -53,6 +64,7 @@ tauri-plugin-log = "2"
 log = "0.4"
 ebur128 = "0.1.10"
 yt-dlp = "=2.11.3"
+dfn3_rs = "0.1.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18", features = ["pipewire"] }
@@ -65,7 +77,6 @@ sysinfo = "0.40"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2"
-tauri-plugin-cli = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"

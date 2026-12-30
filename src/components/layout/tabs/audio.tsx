@@ -7,7 +7,10 @@ import {
   stopForward,
   setForwardVolume,
   handleMicVolumeSlider,
+  handleMicPitchSlider,
+  handleMicDenoiseToggle,
   handleVolumeSlider,
+  handleSpeedSlider,
   soundState,
   micState,
   clamp,
@@ -15,10 +18,11 @@ import {
   registerKeybindings,
 } from "../../../lib";
 import { AudioApp } from "../../../bindings";
-import { Square, SquareChevronRight, Volume2, Mic } from "@lucide/solid";
+import { Square, SquareChevronRight, Volume2, Mic, Gauge, AudioWaveform, Sparkles } from "@lucide/solid";
 import { TransitionGroup } from "../../ui/transition";
 import SettingSlider from "../../ui/settings/settingSlider";
 import { Button } from "../../ui/button";
+import { Checkbox } from "../../ui/checkbox";
 import { Slider } from "../../ui/slider";
 
 function ForwardItem(props: {
@@ -159,10 +163,11 @@ export default function Audio() {
   return (
     <div class="flex h-full flex-col gap-4 p-4 overflow-y-auto">
       <div class="grid grid-cols-2 gap-4">
-        <div class="rounded-xl bg-mantle p-4 flex items-center gap-4">
-          <Volume2 class="w-6 h-6 text-primary-400 shrink-0" />
-          <div class="flex flex-col gap-2 flex-1 min-w-0">
+        <div class="rounded-xl bg-mantle p-4 flex flex-col gap-3">
+          <div class="flex items-center gap-4">
+            <Volume2 class="w-6 h-6 text-primary-400 shrink-0" />
             <SettingSlider
+              class="flex-1 min-w-0"
               label="Sound volume"
               min={0}
               max={100}
@@ -172,12 +177,29 @@ export default function Audio() {
               valueLabel={`${soundState.volume}%`}
             />
           </div>
+
+          <div class="flex flex-col gap-3 pt-3 border-t border-surface-0">
+            <div class="flex items-center gap-4">
+              <Gauge class="w-5 h-5 text-primary-400 shrink-0 mx-0.5" />
+              <SettingSlider
+                class="flex-1 min-w-0"
+                label="Sound speed"
+                min={0.5}
+                max={2.5}
+                step={0.05}
+                value={soundState.speed}
+                onInput={handleSpeedSlider}
+                valueLabel={`${soundState.speed}x`}
+              />
+            </div>
+          </div>
         </div>
 
-        <div class="rounded-xl bg-mantle p-4 flex items-center gap-4">
-          <Mic class="w-6 h-6 text-primary-400 shrink-0" />
-          <div class="flex flex-col gap-2 flex-1 min-w-0">
+        <div class="rounded-xl bg-mantle p-4 flex flex-col gap-3">
+          <div class="flex items-center gap-4">
+            <Mic class="w-6 h-6 text-primary-400 shrink-0" />
             <SettingSlider
+              class="flex-1 min-w-0"
               label="Microphone volume"
               min={0}
               max={300}
@@ -186,6 +208,33 @@ export default function Audio() {
               onInput={handleMicVolumeSlider}
               valueLabel={`${micState.volume}%`}
             />
+          </div>
+
+          <div class="flex flex-col gap-3 pt-3 border-t border-surface-0">
+            <div class="flex items-center gap-4">
+              <AudioWaveform class="w-5 h-5 text-primary-400 shrink-0 mx-0.5" />
+              <SettingSlider
+                class="flex-1 min-w-0"
+                label="Microphone pitch"
+                min={-12}
+                max={12}
+                step={1}
+                value={micState.pitch}
+                onInput={handleMicPitchSlider}
+                valueLabel={`${micState.pitch} st`}
+              />
+            </div>
+
+            <div class="flex items-center gap-4 pt-1">
+              <Sparkles class="w-5 h-5 text-primary-400 shrink-0 mx-0.5" />
+              <div class="flex items-center justify-between gap-2 flex-1 min-w-0">
+                <span class="text-sm text-subtext-0">Noise Suppression (DeepFilterNet3)</span>
+                <Checkbox
+                  checked={micState.denoise}
+                  onInput={handleMicDenoiseToggle}
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>

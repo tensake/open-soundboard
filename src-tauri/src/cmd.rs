@@ -245,6 +245,19 @@ pub fn stop_mic(state: tauri::State<AppState>) {
 }
 
 #[tauri::command]
+pub fn get_mic_denoise(state: State<AppState>) -> bool {
+    state.cfg.lock().mic_denoise
+}
+
+#[tauri::command]
+pub fn set_mic_denoise(enabled: bool, state: State<AppState>) {
+    if let Some(h) = state.mic_handle.lock().as_ref() {
+        h.set_denoise(enabled);
+    }
+    state.cfg.lock().mic_denoise = enabled;
+}
+
+#[tauri::command]
 pub fn get_tabs(state: tauri::State<AppState>) -> Vec<(types::Tab, Vec<types::SoundFile>)> {
     let cache = &state.cache;
     let cfg = state.cfg.lock();

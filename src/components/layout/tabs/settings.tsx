@@ -10,11 +10,7 @@ import {
   setAutoStart,
   setNormalization,
   autoStart,
-  soundState,
-  micState,
-  setMicState,
   normalization,
-  handleSpeedSlider,
   unwrap,
   cycleIndex,
   registerKeybindings,
@@ -24,7 +20,6 @@ import { HotKeyEntry, commands } from "../../../bindings";
 import { For, createEffect, createSignal, onCleanup, onSettled, Switch, Match } from "solid-js";
 import HotkeyOverlay from "../../overlays/hotkeyOverlay";
 import HotKeyItem from "../../ui/hotkeys/hotkeyItem";
-import SettingSlider from "../../ui/settings/settingSlider";
 import SettingToggle from "../../ui/settings/settingToggle";
 import SidebarTab from "../../ui/settings/sidebarTab";
 import { Transition } from "../../ui/transition";
@@ -198,34 +193,6 @@ export default function Settings() {
             <Match when={activeTab() === "general"}>
               <div class="flex flex-col gap-4">
                 <h1 class="text-2xl font-bold mb-4">General Settings</h1>
-
-                <div class="flex flex-col gap-4">
-                  <h2 class="text-lg font-medium">Effects</h2>
-
-                  <SettingSlider
-                    label="Sound Speed"
-                    min={0.5}
-                    max={2.5}
-                    step={0.05}
-                    value={soundState.speed}
-                    onInput={handleSpeedSlider}
-                    valueLabel={`${soundState.speed}x`}
-                  />
-
-                  <SettingSlider
-                    label="Microphone Pitch"
-                    min={-12}
-                    max={12}
-                    step={1}
-                    value={micState.pitch}
-                    onInput={(e) => {
-                      const v = Number(e.currentTarget.value);
-                      setMicState((state) => { state.pitch = v; });
-                      commands.setMicPitch(v);
-                    }}
-                    valueLabel={`${micState.pitch} st`}
-                  />
-                </div>
 
                 <SettingToggle
                   title="Normalize sound volume"

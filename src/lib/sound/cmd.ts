@@ -161,3 +161,19 @@ export function handleMicVolumeSlider(e: Event) {
   });
   commands.setMicVolume(value / 100);
 }
+
+export function handleMicPitchSlider(e: Event) {
+  const value = Number((e.currentTarget as HTMLInputElement).value);
+  setMicState((state) => {
+    state.pitch = value;
+  });
+  commands.setMicPitch(value);
+}
+
+export function handleMicDenoiseToggle(e: Event) {
+  const enabled = (e.currentTarget as HTMLInputElement).checked;
+  setMicState((state) => {
+    state.denoise = enabled;
+  });
+  commands.setMicDenoise(enabled);
+}
