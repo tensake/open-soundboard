@@ -1,4 +1,4 @@
-import { For, Show, onSettled } from "solid-js";
+import { For, Show, createMemo, onSettled } from "solid-js";
 import { createRequest } from "../../../lib/request";
 import {
   refreshAudioApps,
@@ -98,7 +98,7 @@ function ForwardItem(props: {
 
         <Show when={!forwarded()}>
           <Button
-            onClick={() => forwardApp(props.app.id)}
+            onClick={() => forwardApp(props.app)}
           >
             <SquareChevronRight class="w-4 h-4" /> Forward
           </Button>
@@ -110,7 +110,18 @@ function ForwardItem(props: {
 
 export default function Audio() {
   const [apps, { refetch, loading, error }] = createRequest(refreshAudioApps);
-  const appNav = createListNav(() => apps() ?? [], (a) => String(a.id));
+  const visibleApps = createMemo<AudioApp[]>(() => {
+    const list = [...(apps() ?? [])];
+    for (const fw of forwardedApps) {
+      if (!list.some((a) => a.id === fw.pid)) {
+        list.push({ id: fw.pid, name: fw.name, icon: fw.icon });
+      }
+    }
+    return list.sort(
+      (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id - b.id,
+    );
+  });
+  const appNav = createListNav(visibleApps, (a) => String(a.id));
   let lastMouse = { x: -1, y: -1 };
 
   const selectAppOnMouseMove = (id: string, e: MouseEvent) => {
@@ -155,7 +166,7 @@ export default function Audio() {
         if (!app) return;
         const fw = forwardedApps.find((a) => a.pid === app.id);
         if (fw) void stopForward(fw.id);
-        else void forwardApp(app.id);
+        else void forwardApp(app);
       },
       Escape: () => appNav.selectByKey(null),
     });
@@ -255,14 +266,14 @@ export default function Audio() {
         </Show>
 
         <Show when={!error()}>
-          <Show when={!loading() && apps()?.length === 0}>
+          <Show when={!loading() && visibleApps().length === 0}>
             <div class="text-sm text-subtext-1">
               Could not find any apps that are currently playing any audio.
             </div>
           </Show>
           <TransitionGroup name="slide-down" appear>
             <div class="flex flex-col gap-1">
-              <For each={apps()}>
+              <For each={visibleApps()}>
                 {(app) => (
                   <ForwardItem
                     app={app}

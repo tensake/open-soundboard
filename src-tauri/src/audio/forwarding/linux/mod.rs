@@ -152,14 +152,16 @@ pub fn list_applications() -> Result<Vec<AudioApp>, Box<dyn std::error::Error>> 
         entry.1.extend(client_hints.iter().cloned());
     }
 
-    Ok(apps
+    let mut apps: Vec<AudioApp> = apps
         .into_iter()
         .map(|(pid, (name, hints))| AudioApp {
             id: pid,
             name,
             icon: icon::get_icon(pid, &hints, &data_dirs, &themes),
         })
-        .collect())
+        .collect();
+    apps.sort_by_key(|a| (a.name.to_lowercase(), a.id));
+    Ok(apps)
 }
 
 /// Helper to create POD to configure stream

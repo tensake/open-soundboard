@@ -22,6 +22,8 @@ export interface SoundEntry {
 export interface ForwardedApp {
   id: number;
   pid: number;
+  name: string;
+  icon: string | null;
   volume: number;
   paused: boolean;
 }
