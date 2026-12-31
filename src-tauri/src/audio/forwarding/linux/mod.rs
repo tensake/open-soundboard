@@ -1,8 +1,10 @@
+//! Linux implementation of audio forwarding using PipeWire.
+
+mod icon;
+
 use crate::audio::PlaybackState;
 use crate::audio::helpers::pcm;
 use crate::audio::output;
-use ringbuf::HeapProd;
-
 use crate::types::AudioApp;
 use pipewire::{
     channel,
@@ -18,16 +20,16 @@ use pipewire::{
             audio::{AudioFormat, AudioInfoRaw},
         },
         pod::{Object, Pod, Property, Value, serialize::PodSerializer},
-        utils::{Direction, SpaTypes},
+        utils::{Direction, SpaTypes, dict::DictRef},
     },
     stream::{StreamFlags, StreamRc},
     types::ObjectType,
 };
+use ringbuf::HeapProd;
 use std::{
     any::Any,
     cell::RefCell,
-    collections::HashMap,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     error::Error,
     rc::Rc,
     sync::atomic::{AtomicU8, Ordering},
@@ -36,63 +38,76 @@ use std::{
 };
 
 type StreamMap = Rc<RefCell<HashMap<u32, (StreamRc, Box<dyn Any>)>>>;
+type ClientMap = Rc<RefCell<HashMap<u32, (u32, Vec<String>)>>>;
+type NodeList = Rc<RefCell<Vec<(u32, String, Vec<String>)>>>;
+
+const HINT_KEYS: &[&str] = &[
+    "application.icon-name",
+    "application.icon_name",
+    "media.icon-name",
+    "media.icon_name",
+    "pipewire.access.portal.app_id",
+    "application.id",
+    "application.process.binary",
+    "application.name",
+    "node.name",
+];
+
+fn collect_hints(props: &DictRef) -> Vec<String> {
+    HINT_KEYS
+        .iter()
+        .filter_map(|key| props.get(key))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
 
 /// Lists all audio applications that are currently playing.
-///
-/// Returns a vector of [`AudioApp`] structs with object.serial as id.
 pub fn list_applications() -> Result<Vec<AudioApp>, Box<dyn std::error::Error>> {
     pipewire::init();
     let mainloop = MainLoopRc::new(None)?;
     let context = ContextRc::new(&mainloop, None)?;
     let core = context.connect_rc(None)?;
     let registry = core.get_registry_rc()?;
-    let apps: Rc<RefCell<HashMap<u64, AudioApp>>> = Rc::new(RefCell::new(HashMap::new()));
-    let clients: Rc<RefCell<HashMap<u32, u32>>> = Rc::new(RefCell::new(HashMap::new()));
+    let clients: ClientMap = Rc::new(RefCell::new(HashMap::new()));
+    let nodes: NodeList = Rc::new(RefCell::new(Vec::new()));
     let own_pid = std::process::id();
 
     let _registry_listener = registry
         .add_listener_local()
         .global({
-            let apps = apps.clone();
+            let clients = clients.clone();
+            let nodes = nodes.clone();
             move |global: &GlobalObject<_>| {
+                let Some(props) = global.props else { return };
+
                 // Get clients for having PIDs
                 if global.type_ == ObjectType::Client
-                    && let Some(props) = global.props
                     && let Some(pid) = props
                         .get("pipewire.sec.pid")
                         .and_then(|s| s.parse::<u32>().ok())
                 {
-                    clients.borrow_mut().insert(global.id, pid);
+                    clients
+                        .borrow_mut()
+                        .insert(global.id, (pid, collect_hints(props)));
                 }
 
-                // Get PIDs for currently playing nodes
+                // Get currently playing audio output nodes
                 if global.type_ == ObjectType::Node
-                    && let Some(props) = global.props
                     && props.get("media.class") == Some("Stream/Output/Audio")
+                    && let Some(client_id) =
+                        props.get("client.id").and_then(|s| s.parse::<u32>().ok())
                 {
-                    let pid = props
-                        .get("client.id")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .and_then(|id| clients.borrow().get(&id).copied());
+                    let name = props
+                        .get("media.name")
+                        .or_else(|| props.get("node.description"))
+                        .or_else(|| props.get("node.name"))
+                        .unwrap_or("Unnamed Stream");
 
-                    if let Some(pid) = pid
-                        && pid != own_pid
-                    {
-                        let name = props
-                            .get("media.name")
-                            .or_else(|| props.get("node.description"))
-                            .or_else(|| props.get("node.name"))
-                            .unwrap_or("Unnamed Stream");
-
-                        apps.borrow_mut().insert(
-                            pid as u64,
-                            AudioApp {
-                                id: pid,
-                                name: name.to_string(),
-                                icon: None,
-                            },
-                        );
-                    }
+                    nodes
+                        .borrow_mut()
+                        .push((client_id, name.to_string(), collect_hints(props)));
                 }
             }
         })
@@ -118,7 +133,33 @@ pub fn list_applications() -> Result<Vec<AudioApp>, Box<dyn std::error::Error>> 
 
     mainloop.run();
 
-    Ok(apps.borrow().values().cloned().collect())
+    let data_dirs = icon::xdg_data_dirs();
+    let themes = icon::icon_themes();
+    let clients = clients.borrow();
+    let mut apps: HashMap<u32, (String, Vec<String>)> = HashMap::new();
+    for (client_id, name, hints) in nodes.take() {
+        let Some((pid, client_hints)) = clients.get(&client_id) else {
+            continue;
+        };
+        if *pid == own_pid {
+            continue;
+        }
+        let entry = apps
+            .entry(*pid)
+            .or_insert_with(|| (name.clone(), Vec::new()));
+        entry.0 = name;
+        entry.1.extend(hints);
+        entry.1.extend(client_hints.iter().cloned());
+    }
+
+    Ok(apps
+        .into_iter()
+        .map(|(pid, (name, hints))| AudioApp {
+            id: pid,
+            name,
+            icon: icon::get_icon(pid, &hints, &data_dirs, &themes),
+        })
+        .collect())
 }
 
 /// Helper to create POD to configure stream

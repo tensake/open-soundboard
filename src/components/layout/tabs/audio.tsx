@@ -52,7 +52,13 @@ function ForwardItem(props: {
           }
         >
           <img
-            src={props.app.icon ? `data:image/png;base64,${props.app.icon}` : undefined}
+            src={
+              props.app.icon
+                ? props.app.icon.startsWith("data:")
+                  ? props.app.icon
+                  : `data:image/png;base64,${props.app.icon}`
+                : undefined
+            }
             alt={props.app.name}
             class="w-8 h-8 object-contain rounded select-none"
           />
