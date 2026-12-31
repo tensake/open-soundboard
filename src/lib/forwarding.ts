@@ -12,9 +12,18 @@ export async function refreshAudioApps(): Promise<AudioApp[]> {
   return apps;
 }
 
-export async function forwardApp(pid: number): Promise<number> {
-  const id = unwrapOrThrow(await commands.forwardApp(pid));
-  setForwardedApps((apps) => { apps.push({ id, pid, volume: 1, paused: false }); });
+export async function forwardApp(app: AudioApp): Promise<number> {
+  const id = unwrapOrThrow(await commands.forwardApp(app.id));
+  setForwardedApps((apps) => {
+    apps.push({
+      id,
+      pid: app.id,
+      name: app.name,
+      icon: app.icon ?? null,
+      volume: 1,
+      paused: false,
+    });
+  });
   return id;
 }
 
