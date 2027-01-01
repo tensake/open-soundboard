@@ -5,16 +5,125 @@ use std::time::Duration;
 use crate::audio::helpers::channels;
 use crate::audio::helpers::resample::ChunkResampler;
 
-const DELAY_FRAMES: usize = dfn3_rs::ALGORITHM_DELAY / dfn3_rs::FRAME_SIZE;
 const ATTEN_LIMIT_DB: f32 = 100.0;
-const MAX_GAIN: f32 = 4.0;
+const MIN_DB_THRESH: f32 = -15.0;
+const MAX_DB_ERB_THRESH: f32 = 30.0;
+const MAX_DB_DF_THRESH: f32 = 20.0;
+const HIGHPASS_CUTOFF_HZ: f64 = 80.0;
 
-fn rms(samples: &[f32]) -> f32 {
-    if samples.is_empty() {
-        return 0.0;
+struct HighPass {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+impl HighPass {
+    fn new(cutoff_hz: f64, sample_rate: f64) -> Self {
+        let omega = 2.0 * std::f64::consts::PI * cutoff_hz / sample_rate;
+        let (sin_w, cos_w) = omega.sin_cos();
+        let alpha = sin_w / std::f64::consts::SQRT_2; // Q = 1 / sqrt(2)
+        let a0 = 1.0 + alpha;
+        let half = (1.0 + cos_w) * 0.5;
+        Self {
+            b0: half / a0,
+            b1: -(1.0 + cos_w) / a0,
+            b2: half / a0,
+            a1: (-2.0 * cos_w) / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
-    let energy: f32 = samples.iter().map(|&s| s * s).sum();
-    (energy / samples.len() as f32).sqrt()
+
+    fn reset(&mut self) {
+        self.z1 = 0.0;
+        self.z2 = 0.0;
+    }
+
+    fn process_sample(&mut self, x: f32) -> f32 {
+        let x = x as f64;
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        if self.z1.abs() < 1e-15 {
+            self.z1 = 0.0;
+        }
+        if self.z2.abs() < 1e-15 {
+            self.z2 = 0.0;
+        }
+        y as f32
+    }
+}
+
+struct ChannelState {
+    denoiser: dfn3_rs::Denoiser,
+    hpf: HighPass,
+    pending: Vec<f32>,
+    enhanced: Vec<f32>,
+}
+
+impl ChannelState {
+    fn new() -> Self {
+        let mut denoiser = dfn3_rs::Denoiser::new();
+        denoiser.set_thresholds(-100.0, 100.0, 100.0);
+        let warmup_in = [1e-4_f32; dfn3_rs::FRAME_SIZE];
+        let mut warmup_out = [0.0_f32; dfn3_rs::FRAME_SIZE];
+        for _ in 0..4 {
+            denoiser.process(&warmup_in, &mut warmup_out);
+        }
+        denoiser.reset();
+        denoiser.set_thresholds(MIN_DB_THRESH, MAX_DB_ERB_THRESH, MAX_DB_DF_THRESH);
+        denoiser.set_attenuation_limit(ATTEN_LIMIT_DB);
+
+        Self {
+            denoiser,
+            hpf: HighPass::new(HIGHPASS_CUTOFF_HZ, dfn3_rs::SAMPLE_RATE as f64),
+            pending: Vec::with_capacity(dfn3_rs::FRAME_SIZE * 4),
+            enhanced: Vec::with_capacity(dfn3_rs::FRAME_SIZE * 4),
+        }
+    }
+
+    fn reset(&mut self, ramp_in: bool) {
+        self.pending.clear();
+        self.enhanced.clear();
+        self.hpf.reset();
+        self.denoiser.reset();
+        if ramp_in {
+            self.denoiser.set_attenuation_limit(0.0);
+            self.denoiser
+                .set_attenuation_limit_smooth(ATTEN_LIMIT_DB, Duration::from_millis(20));
+        }
+    }
+
+    fn process_pending(&mut self) {
+        self.enhanced.clear();
+        let mut consumed = 0;
+        while self.pending.len() - consumed >= dfn3_rs::FRAME_SIZE {
+            let mut frame = [0.0_f32; dfn3_rs::FRAME_SIZE];
+            frame.copy_from_slice(&self.pending[consumed..consumed + dfn3_rs::FRAME_SIZE]);
+            consumed += dfn3_rs::FRAME_SIZE;
+
+            for s in &mut frame {
+                *s = self.hpf.process_sample(*s);
+            }
+            self.denoiser.process_frame(&mut frame);
+            for s in &mut frame {
+                *s = if s.is_finite() {
+                    s.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+            }
+            self.enhanced.extend_from_slice(&frame);
+        }
+        if consumed > 0 {
+            self.pending.drain(..consumed);
+        }
+    }
 }
 
 pub struct Dfn3 {
@@ -22,14 +131,10 @@ pub struct Dfn3 {
     input_channels: usize,
     output_rate: u32,
     output_channels: usize,
+    process_channels: usize,
     in_to_48k: Option<ChunkResampler>,
     df_to_out: Option<ChunkResampler>,
-    denoiser: dfn3_rs::Denoiser,
-    pending: Vec<f32>,
-    enhanced: Vec<f32>,
-    delay: [(f32, f32, f32); DELAY_FRAMES],
-    delay_pos: usize,
-    gain: f32,
+    channels: Vec<ChannelState>,
 }
 
 impl Dfn3 {
@@ -40,13 +145,14 @@ impl Dfn3 {
         output_channels: usize,
         start_enabled: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let process_channels = input_channels.min(output_channels).max(1);
         let in_chunk = (input_rate as usize / 200).max(64);
         let in_to_48k = (input_rate != dfn3_rs::SAMPLE_RATE)
             .then(|| {
                 ChunkResampler::with_chunk_size(
                     dfn3_rs::SAMPLE_RATE as f64 / input_rate as f64,
                     1.1,
-                    1,
+                    process_channels,
                     in_chunk,
                 )
             })
@@ -56,36 +162,23 @@ impl Dfn3 {
                 ChunkResampler::with_chunk_size(
                     output_rate as f64 / dfn3_rs::SAMPLE_RATE as f64,
                     1.1,
-                    1,
+                    process_channels,
                     dfn3_rs::FRAME_SIZE,
                 )
             })
             .transpose()?;
 
-        let mut denoiser = dfn3_rs::Denoiser::new();
-        denoiser.set_thresholds(-100.0, 100.0, 100.0);
-        let warmup_in = [1e-4_f32; dfn3_rs::FRAME_SIZE];
-        let mut warmup_out = [0.0_f32; dfn3_rs::FRAME_SIZE];
-        for _ in 0..4 {
-            denoiser.process(&warmup_in, &mut warmup_out);
-        }
-        denoiser.reset();
-        denoiser.set_thresholds(-10.0, 30.0, 20.0);
-        denoiser.set_attenuation_limit(ATTEN_LIMIT_DB);
+        let channels = (0..process_channels).map(|_| ChannelState::new()).collect();
 
         let mut this = Self {
             input_rate,
             input_channels,
             output_rate,
             output_channels,
+            process_channels,
             in_to_48k,
             df_to_out,
-            denoiser,
-            pending: Vec::with_capacity(dfn3_rs::FRAME_SIZE * 4),
-            enhanced: Vec::with_capacity(dfn3_rs::FRAME_SIZE * 4),
-            delay: [(0.0, -15.0, 1.0); DELAY_FRAMES],
-            delay_pos: 0,
-            gain: 1.0,
+            channels,
         };
         if start_enabled {
             this.reset(true);
@@ -98,12 +191,8 @@ impl Dfn3 {
     }
 
     pub fn reset(&mut self, ramp_in: bool) {
-        self.pending.clear();
-        self.denoiser.reset();
-        if ramp_in {
-            self.denoiser.set_attenuation_limit(0.0);
-            self.denoiser
-                .set_attenuation_limit_smooth(ATTEN_LIMIT_DB, Duration::from_millis(20));
+        for ch in &mut self.channels {
+            ch.reset(ramp_in);
         }
         if let Some(r) = &mut self.in_to_48k {
             r.reset();
@@ -111,109 +200,83 @@ impl Dfn3 {
         if let Some(r) = &mut self.df_to_out {
             r.reset();
         }
-        self.delay = [(0.0, -15.0, 1.0); DELAY_FRAMES];
-        self.delay_pos = 0;
-        self.gain = 1.0;
     }
 
     pub fn process(&mut self, raw: &[f32]) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
-        let mut mono = channels::remix(raw, self.input_channels, 1);
-        for s in &mut mono {
+        let mut prepared = if self.input_channels == self.process_channels {
+            raw.to_vec()
+        } else {
+            channels::remix(raw, self.input_channels, self.process_channels)
+        };
+        for s in &mut prepared {
             if !s.is_finite() {
                 *s = 0.0;
             }
         }
 
-        if self.input_channels > 1 && !mono.is_empty() {
-            let frames = raw.len() / self.input_channels;
-            let mut max_ch_rms = 0.0_f32;
-            for ch in 0..self.input_channels {
-                let energy: f32 = raw
-                    .iter()
-                    .skip(ch)
-                    .step_by(self.input_channels)
-                    .map(|&s| if s.is_finite() { s * s } else { 0.0 })
-                    .sum();
-                max_ch_rms = max_ch_rms.max((energy / frames as f32).sqrt());
-            }
-            let mono_rms = rms(&mono);
-            if mono_rms > 1e-4 {
-                let scale = (max_ch_rms / mono_rms).clamp(1.0, self.input_channels as f32);
-                if scale > 1.05 {
-                    for s in &mut mono {
-                        *s = (*s * scale).clamp(-1.0, 1.0);
-                    }
-                }
-            }
-        }
-
         if let Some(r) = &mut self.in_to_48k {
-            let resampled = r.process(&mono, 1.0)?;
-            self.pending.extend_from_slice(&resampled);
-        } else {
-            self.pending.extend_from_slice(&mono);
-        }
-
-        self.enhanced.clear();
-        let mut consumed = 0;
-        while self.pending.len() - consumed >= dfn3_rs::FRAME_SIZE {
-            let mut frame = [0.0_f32; dfn3_rs::FRAME_SIZE];
-            frame.copy_from_slice(&self.pending[consumed..consumed + dfn3_rs::FRAME_SIZE]);
-            consumed += dfn3_rs::FRAME_SIZE;
-
-            self.process_frame(&mut frame);
-            self.enhanced.extend_from_slice(&frame);
-        }
-        if consumed > 0 {
-            self.pending.drain(..consumed);
-        }
-        if self.enhanced.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        if let Some(r) = &mut self.df_to_out {
-            let out = r.process(&self.enhanced, 1.0)?;
-            if out.is_empty() {
+            prepared = r.process(&prepared, 1.0)?;
+            if prepared.is_empty() {
                 return Ok(Vec::new());
             }
-            Ok(channels::remix(&out, 1, self.output_channels))
+        }
+
+        let enhanced = if self.process_channels == 1 {
+            let ch = &mut self.channels[0];
+            ch.pending.extend_from_slice(&prepared);
+            ch.process_pending();
+            if ch.enhanced.is_empty() {
+                return Ok(Vec::new());
+            }
+            ch.enhanced.clone()
         } else {
-            Ok(channels::remix(&self.enhanced, 1, self.output_channels))
-        }
-    }
+            let frames = prepared.len() / self.process_channels;
+            for (c, ch) in self.channels.iter_mut().enumerate() {
+                ch.pending.reserve(frames);
+                for frame in prepared.chunks_exact(self.process_channels) {
+                    ch.pending.push(frame[c]);
+                }
+                ch.process_pending();
+            }
+            let out_frames = self
+                .channels
+                .iter()
+                .map(|ch| ch.enhanced.len())
+                .min()
+                .unwrap_or(0);
+            if out_frames == 0 {
+                return Ok(Vec::new());
+            }
+            let mut interleaved = vec![0.0_f32; out_frames * self.process_channels];
+            for (frame, dst) in interleaved
+                .chunks_exact_mut(self.process_channels)
+                .enumerate()
+            {
+                for (c, ch) in self.channels.iter().enumerate() {
+                    dst[c] = ch.enhanced[frame];
+                }
+            }
+            interleaved
+        };
 
-    fn process_frame(&mut self, frame: &mut [f32; dfn3_rs::FRAME_SIZE]) {
-        let raw_rms = rms(frame);
+        let out = if let Some(r) = &mut self.df_to_out {
+            let resampled = r.process(&enhanced, 1.0)?;
+            if resampled.is_empty() {
+                return Ok(Vec::new());
+            }
+            resampled
+        } else {
+            enhanced
+        };
 
-        let peak = frame.iter().fold(0.0_f32, |a, &s| a.max(s.abs()));
-        if peak * self.gain > 0.85 {
-            self.gain = (0.85 / peak).clamp(1.0, MAX_GAIN);
-        }
-        let in_gain = self.gain;
-        for s in frame.iter_mut() {
-            *s = (*s * in_gain).clamp(-1.0, 1.0);
-        }
-
-        let (delayed_raw_rms, delayed_lsnr, delayed_gain) = self.delay[self.delay_pos];
-        let lsnr = self.denoiser.process_frame(frame);
-        self.delay[self.delay_pos] = (raw_rms, lsnr, in_gain);
-        self.delay_pos = (self.delay_pos + 1) % DELAY_FRAMES;
-
-        for s in frame.iter_mut() {
-            *s = if s.is_finite() {
-                s.clamp(-1.0, 1.0)
-            } else {
-                0.0
-            };
-        }
-
-        let out_rms = rms(frame);
-        if delayed_lsnr > 0.0 && delayed_raw_rms > 0.002 && out_rms > 0.002 {
-            let snr = 10.0_f32.powf(delayed_lsnr / 10.0);
-            let target_rms = delayed_raw_rms * (snr / (1.0 + snr)).sqrt();
-            let desired = (delayed_gain * (target_rms / out_rms)).clamp(1.0, MAX_GAIN);
-            let alpha = if desired < self.gain { 0.15 } else { 0.05 };
-            self.gain += alpha * (desired - self.gain);
+        if self.process_channels == self.output_channels {
+            Ok(out)
+        } else {
+            Ok(channels::remix(
+                &out,
+                self.process_channels,
+                self.output_channels,
+            ))
         }
     }
 }

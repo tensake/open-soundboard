@@ -4,8 +4,9 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use ringbuf::HeapProd;
 use ringbuf::traits::{Consumer, Observer, Producer};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use crate::audio::helpers::channels;
 use crate::audio::helpers::pitch::PitchShifter;
@@ -83,6 +84,7 @@ fn microphone_loop(
 
     // Initialize denoiser and pitch shifter
     let mut was_denoising = denoise.load(Ordering::Relaxed);
+    let mut needs_prefill = was_denoising;
     let mut dfn3 = Dfn3::new(
         input_rate,
         input_channels,
@@ -90,13 +92,27 @@ fn microphone_loop(
         cable_channels,
         was_denoising,
     )?;
+    log::info!(
+        "Mic forwarding: input={}Hz {}ch -> cable={}Hz {}ch (denoise={}, resample={})",
+        input_rate,
+        input_channels,
+        cable_rate,
+        cable_channels,
+        was_denoising,
+        dfn3.needs_resampling(),
+    );
     let mut pitch_shifter = PitchShifter::new(cable_channels, cable_rate)?;
 
     // Ring buffer between the real-time input callback and this processing thread
     let (mut in_prod, mut in_cons) = output::create_ring_buffer(input_rate, input_channels, 50);
+    let waiting = Arc::new(AtomicBool::new(false));
+    let in_overruns = Arc::new(AtomicU64::new(0));
+    let worker_thread = std::thread::current();
 
     // Start the stream
     let state_cb = state.clone();
+    let waiting_cb = waiting.clone();
+    let in_overruns_cb = in_overruns.clone();
     let stream = input_device.build_input_stream(
         input_config.into(),
         move |data: &[f32], _| {
@@ -111,6 +127,13 @@ fn microphone_loop(
             let copy = (vacant_frames * input_channels).min(data.len());
             if copy > 0 {
                 let _ = in_prod.push_slice(&data[..copy]);
+                if waiting_cb.swap(false, Ordering::AcqRel) {
+                    worker_thread.unpark();
+                }
+            }
+            if copy < data.len() {
+                in_overruns_cb
+                    .fetch_add(((data.len() - copy) / input_channels) as u64, Ordering::Relaxed);
             }
         },
         |e| log::error!("Mic input stream error: {e}"),
@@ -124,15 +147,32 @@ fn microphone_loop(
     let dfn3_cushion = ((cable_rate as usize * if dfn3.needs_resampling() { 20 } else { 14 })
         / 1000)
         * cable_channels;
+    let mut out_overruns: u64 = 0;
+    let mut last_xrun_log = Instant::now();
 
     while !matches!(
         PlaybackState::from(state.load(Ordering::Relaxed)),
         PlaybackState::Stopped
     ) {
+        if last_xrun_log.elapsed() >= Duration::from_secs(5) {
+            let in_ov = in_overruns.swap(0, Ordering::Relaxed);
+            if in_ov > 0 || out_overruns > 0 {
+                log::warn!(
+                    "Mic ring buffer overruns in last 5s: input={in_ov} frames, output={out_overruns} frames"
+                );
+                out_overruns = 0;
+            }
+            last_xrun_log = Instant::now();
+        }
+
         let avail_frames = in_cons.occupied_len() / input_channels;
         let to_read = (avail_frames * input_channels).min(raw_buf.len());
         if to_read == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            waiting.store(true, Ordering::Release);
+            if in_cons.occupied_len() / input_channels == 0 {
+                std::thread::park_timeout(Duration::from_millis(10));
+            }
+            waiting.store(false, Ordering::Relaxed);
             continue;
         }
 
@@ -148,6 +188,7 @@ fn microphone_loop(
         let chunk = if denoise_on {
             if !was_denoising {
                 was_denoising = true;
+                needs_prefill = true;
                 dfn3.reset(true);
             }
             match dfn3.process(&raw_buf[..read]) {
@@ -161,6 +202,7 @@ fn microphone_loop(
         } else {
             if was_denoising {
                 was_denoising = false;
+                needs_prefill = false;
                 dfn3.reset(false);
                 if let Some(r) = &mut resampler {
                     r.reset();
@@ -187,15 +229,21 @@ fn microphone_loop(
         // Pitch shift if needed
         let pitched = pitch_shifter.process(chunk, semitones);
         if !pitched.is_empty() {
-            // Keep a small cushion while denoising so 480-sample DFN3 frames
-            // don't beat-underrun 512/1024-sample device callbacks.
-            if denoise_on && prod.is_empty() {
-                let pad = dfn3_cushion.min(prod.vacant_len().saturating_sub(pitched.len()));
-                if pad > 0 {
-                    let _ = prod.push_slice(&vec![0.0; pad]);
+            // Prime the output buffer once when denoising starts so 480-sample
+            // DFN3 frames don't immediately beat-underrun 512/1024-sample callbacks.
+            if needs_prefill {
+                needs_prefill = false;
+                if prod.is_empty() {
+                    let pad = dfn3_cushion.min(prod.vacant_len().saturating_sub(pitched.len()));
+                    if pad > 0 {
+                        let _ = prod.push_slice(&vec![0.0; pad]);
+                    }
                 }
             }
-            let _ = prod.push_slice(&pitched);
+            let pushed = prod.push_slice(&pitched);
+            if pushed < pitched.len() {
+                out_overruns += ((pitched.len() - pushed) / cable_channels) as u64;
+            }
         }
     }
     drop(stream);
